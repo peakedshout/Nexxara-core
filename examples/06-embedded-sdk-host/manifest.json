@@ -1,0 +1,21 @@
+{
+  "id": "06-embedded-sdk-host",
+  "category": "sdk",
+  "title": "Embedding Nexxara-core/sdk in External Hosts",
+  "summary": "Embed Nexxara-core in an external Go web server (zero-port http.Handler mounting) or wrap sdk.StartNodeJSON for cross-language cgo/gomobile/IPC hosts.",
+  "tags": ["sdk", "embed", "http-handler", "json-bridge"],
+  "requiredExtensions": [],
+  "readmePath": "06-embedded-sdk-host/README.md",
+  "files": [
+    {
+      "path": "06-embedded-sdk-host/README.md",
+      "kind": "doc",
+      "description": "Embedding guide for Go hosts and cross-language wrappers"
+    },
+    {
+      "path": "06-embedded-sdk-host/main.go.txt",
+      "kind": "code",
+      "description": "Minimal Go HTTP host mounting sdk.Node.Handler() alongside static assets"
+    }
+  ]
+}

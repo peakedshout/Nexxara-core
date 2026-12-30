@@ -1,0 +1,30 @@
+_nexxara: service
+enable: true
+instanceId: mesh-entry
+engine: xray
+inbounds:
+  - tag: socks-in
+    protocol: socks
+    listen: 127.0.0.1
+    port: 5208
+    settings:
+      udp: true
+outbounds:
+  - tag: to-exit
+    protocol: vless
+    settings:
+      vnext:
+        - address: exit.mesh.internal
+          port: 443
+          users:
+            - id: "11111111-2222-3333-4444-555555555555"
+              encryption: none
+    streamSettings:
+      network: nexxara
+      nexxaraSettings:
+        backend: cluster
+        target: "egress:default"
+        mode: hybrid
+xray:
+  log:
+    loglevel: warning

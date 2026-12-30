@@ -1,0 +1,41 @@
+_nexxara: service
+enable: true
+instanceId: forward-client
+engine: xray
+inbounds:
+  - tag: socks-in
+    protocol: socks
+    listen: 127.0.0.1
+    port: 5208
+    settings:
+      udp: true
+    sniffing:
+      enabled: true
+      destOverride: [http, tls]
+outbounds:
+  - tag: to-exit
+    protocol: vless
+    settings:
+      vnext:
+        - address: egress.cluster.local
+          port: 443
+          users:
+            - id: "11111111-2222-3333-4444-555555555555"
+              encryption: none
+    streamSettings:
+      network: nexxara
+      nexxaraSettings:
+        backend: cluster
+        target: "egress:default"
+        mode: hybrid
+  - tag: direct
+    protocol: freedom
+routing:
+  domainStrategy: AsIs
+  rules:
+    - type: field
+      inboundTag: [socks-in]
+      outboundTag: to-exit
+xray:
+  log:
+    loglevel: warning

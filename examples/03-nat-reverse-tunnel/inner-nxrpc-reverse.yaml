@@ -1,0 +1,39 @@
+_nexxara: service
+enable: true
+instanceId: corp-inner-agent
+engine: xray
+transports:
+  - name: rev
+    type: nxrpc_reverse_client
+    nodeName: corp-intranet-01
+    networks:
+      - network: tcp
+        address: edge.example.com:9443
+    cryptos:
+      - crypto: aes-256-gcm
+        keyRaws: ["0123456789abcdef0123456789abcdef"]
+inbounds:
+  - tag: from-edge
+    protocol: vless
+    settings:
+      clients:
+        - id: "11111111-2222-3333-4444-555555555555"
+      decryption: none
+    streamSettings:
+      network: nexxara
+      nexxaraSettings:
+        endpoint: rev
+outbounds:
+  - tag: blocked
+    protocol: blackhole
+  - tag: allow-intranet
+    protocol: freedom
+routing:
+  rules:
+    - type: field
+      ip: ["127.0.0.1/32"]
+      port: "2222"
+      outboundTag: allow-intranet
+xray:
+  log:
+    loglevel: warning

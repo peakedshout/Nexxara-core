@@ -1,0 +1,22 @@
+_nexxara: service
+enable: true
+instanceId: multihop-transit-s1
+engine: xray
+inbounds:
+  - tag: transit-in
+    protocol: vless
+    settings:
+      clients:
+        - id: "11111111-2222-3333-4444-555555555555"
+      decryption: none
+    streamSettings:
+      network: nexxara
+      nexxaraSettings:
+        backend: cluster
+        endpoint: "service:transit-s1"
+outbounds:
+  - tag: direct
+    protocol: freedom
+xray:
+  log:
+    loglevel: warning

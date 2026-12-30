@@ -1,0 +1,41 @@
+{
+  "id": "04-cluster-federation-ha",
+  "category": "cluster",
+  "title": "3-Tier Cluster Federation with Scoped Leaf Governance & Logical Egress Failover",
+  "summary": "Multi-Seed 3-tier (seed/member/leaf) cluster over unified single-port TLS 1.3 / QUIC ALPN mux with Xray-less Seed, dynamic egress:* logical routing, zero-config failover, and ACL-governed leaf capability grants.",
+  "tags": ["cluster", "federation", "ha", "logical-routing", "pki", "leaf-governance"],
+  "requiredExtensions": ["xray", "cluster"],
+  "readmePath": "04-cluster-federation-ha/README.md",
+  "files": [
+    {
+      "path": "04-cluster-federation-ha/README.md",
+      "kind": "doc",
+      "description": "Cluster PKI bootstrap, multi-Seed setup, ACL governance, and failover workflow"
+    },
+    {
+      "path": "04-cluster-federation-ha/seed-manager.yaml",
+      "kind": "manager_config",
+      "description": "Xray-less Seed peer immutable boot config (tier=seed, signal+relay capabilities)"
+    },
+    {
+      "path": "04-cluster-federation-ha/seed-runtime-cluster.yaml",
+      "kind": "cluster_runtime_config",
+      "description": "Seed peer mutable runtime/cluster.yaml (seeds, tags, reachability, visibility, and ACL rules)"
+    },
+    {
+      "path": "04-cluster-federation-ha/entry-manager.yaml",
+      "kind": "manager_config",
+      "description": "Cluster Member gateway peer immutable boot config (tier=member)"
+    },
+    {
+      "path": "04-cluster-federation-ha/entry-runtime-cluster.yaml",
+      "kind": "cluster_runtime_config",
+      "description": "Member gateway mutable runtime/cluster.yaml (seeds, outbound_only reachability, tags, and static exports)"
+    },
+    {
+      "path": "04-cluster-federation-ha/entry-logical-service.yaml",
+      "kind": "service_config",
+      "description": "Xray outbound targeting dynamic logical egress:* (auto-failover across egress exports)"
+    }
+  ]
+}

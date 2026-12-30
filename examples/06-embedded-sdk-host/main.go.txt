@@ -1,0 +1,43 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+
+	"github.com/peakedshout/Nexxara-core/pkg/model"
+	"github.com/peakedshout/Nexxara-core/sdk"
+
+	// Pick only the extensions your host needs:
+	_ "github.com/peakedshout/Nexxara-core/pkg/ext/admission"
+	_ "github.com/peakedshout/Nexxara-core/pkg/ext/cluster"
+	_ "github.com/peakedshout/Nexxara-core/pkg/ext/graph"
+	_ "github.com/peakedshout/Nexxara-core/pkg/ext/xray"
+)
+
+func main() {
+	node, err := sdk.NewNode(sdk.NodeOptions{
+		Config: &model.ManagerConfig{
+			LocalDir: "./data",
+			Key:      "0123456789abcdef0123456789abcdef",
+			LinkMode: 0,
+		},
+		ListenAddr:   "", // Mount on our own HTTP server; zero extra port.
+		ForceBuiltin: true,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := node.Start(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+	defer node.Stop()
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/", node.Handler())
+	mux.Handle("/metrics", node.Handler())
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("Custom Host UI + Embedded Nexxara-core"))
+	})
+	log.Fatal(http.ListenAndServe("127.0.0.1:8080", mux))
+}

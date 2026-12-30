@@ -1,0 +1,32 @@
+{
+  "log": { "loglevel": "warning" },
+  "outbounds": [
+    {
+      "tag": "to-portal",
+      "protocol": "vless",
+      "settings": {
+        "address": "portal.example.com",
+        "port": 19443,
+        "id": "44444444-5555-6666-7777-888888888888",
+        "encryption": "none",
+        "reverse": { "tag": "bridge" }
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "tls"
+      }
+    },
+    {
+      "tag": "to-local",
+      "protocol": "freedom",
+      "settings": {
+        "finalRules": [{ "action": "allow", "network": "tcp,udp" }]
+      }
+    }
+  ],
+  "routing": {
+    "rules": [
+      { "type": "field", "inboundTag": ["bridge"], "outboundTag": "to-local" }
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01-single-node-native-xray",
+  "category": "single-node",
+  "title": "Single Node with Native Xray Config & Upstream Protocols",
+  "summary": "Run standard upstream Xray protocols (VLESS+WebSocket, SOCKS5, HTTP proxy, routing rules, external xrayFile) directly under Nexxara control plane.",
+  "tags": ["native-xray", "vless-ws", "routing", "xrayFile"],
+  "requiredExtensions": ["xray"],
+  "readmePath": "01-single-node-native-xray/README.md",
+  "files": [
+    {
+      "path": "01-single-node-native-xray/README.md",
+      "kind": "doc",
+      "description": "Walkthrough and curl/client testing guide"
+    },
+    {
+      "path": "01-single-node-native-xray/manager.yaml",
+      "kind": "manager_config",
+      "description": "Standalone Layer 1+2 manager configuration"
+    },
+    {
+      "path": "01-single-node-native-xray/service-edge.yaml",
+      "kind": "service_config",
+      "description": "Service unit referencing external native Xray JSON via xrayFile"
+    },
+    {
+      "path": "01-single-node-native-xray/xray-edge.json",
+      "kind": "xray_config",
+      "description": "100% standard upstream Xray JSON (VLESS+WS, SOCKS5, HTTP, blackhole routing)"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+_nexxara: service
+enable: true
+instanceId: nxrpc-reverse-agent
+engine: xray
+transports:
+  - name: corp-tunnel
+    type: nxrpc_reverse_client
+    mode: nxrpc_reverse
+    nodeName: nas-01
+    networks:
+      - network: tcp
+        address: 203.0.113.10:9443
+    cryptos:
+      - crypto: aes-256-gcm
+        keyRaws:
+          - 0123456789abcdef0123456789abcdef
+inbounds:
+  - tag: vless-in
+    protocol: vless
+    settings:
+      clients:
+        - id: 33333333-4444-5555-6666-777777777777
+      decryption: none
+    streamSettings:
+      network: nexxara
+      nexxaraSettings:
+        backend: corp-tunnel
+outbounds:
+  - tag: lan-direct
+    protocol: freedom
+  - tag: block
+    protocol: blackhole
+xray:
+  log:
+    loglevel: warning

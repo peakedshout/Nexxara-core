@@ -1,0 +1,8 @@
+_nexxara: manager
+localDir: ./
+addr: 127.0.0.1:0
+key: replace-with-32-byte-secret-key!
+linkMode: 0
+api:
+  listenAddr: 127.0.0.1:5202
+  bearerToken: replace-with-strong-admin-token

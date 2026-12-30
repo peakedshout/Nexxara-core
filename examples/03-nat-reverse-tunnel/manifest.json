@@ -1,0 +1,36 @@
+{
+  "id": "03-nat-reverse-tunnel",
+  "category": "nat-traversal",
+  "title": "NAT Penetration: Encrypted nxrpc_reverse & Native Xray Reverse",
+  "summary": "Expose services behind strict one-way outbound-only firewalls using either transport-layer nxrpc_reverse (AES-256-GCM) or standard Xray reverse (portal/bridge) with strict port whitelisting.",
+  "tags": ["reverse-proxy", "nxrpc-reverse", "xray-reverse", "outbound-only", "firewall"],
+  "requiredExtensions": ["xray", "nxrpc"],
+  "readmePath": "03-nat-reverse-tunnel/README.md",
+  "files": [
+    {
+      "path": "03-nat-reverse-tunnel/README.md",
+      "kind": "doc",
+      "description": "Comparison of nxrpc_reverse vs native Xray reverse portal/bridge"
+    },
+    {
+      "path": "03-nat-reverse-tunnel/edge-nxrpc-reverse.yaml",
+      "kind": "service_config",
+      "description": "Public Edge server accepting reverse nxrpc_reverse agent connections"
+    },
+    {
+      "path": "03-nat-reverse-tunnel/inner-nxrpc-reverse.yaml",
+      "kind": "service_config",
+      "description": "Intranet node dialing out with AES-256-GCM and port whitelist + default blackhole"
+    },
+    {
+      "path": "03-nat-reverse-tunnel/xray-native-reverse-portal.json",
+      "kind": "xray_config",
+      "description": "Standard Xray native reverse.portals configuration"
+    },
+    {
+      "path": "03-nat-reverse-tunnel/xray-native-reverse-bridge.json",
+      "kind": "xray_config",
+      "description": "Standard Xray native reverse.bridges configuration"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "tag": "external-in",
+      "protocol": "dokodemo-door",
+      "listen": "0.0.0.0",
+      "port": 18080,
+      "settings": { "address": "127.0.0.1", "port": 8080, "network": "tcp" }
+    },
+    {
+      "tag": "bridge-in",
+      "protocol": "vless",
+      "listen": "0.0.0.0",
+      "port": 19443,
+      "settings": {
+        "clients": [
+          {
+            "id": "44444444-5555-6666-7777-888888888888",
+            "reverse": { "tag": "portal" }
+          }
+        ],
+        "decryption": "none"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {
+        "finalRules": [{ "action": "allow", "network": "tcp,udp" }]
+      }
+    }
+  ],
+  "routing": {
+    "rules": [
+      { "type": "field", "inboundTag": ["external-in"], "outboundTag": "portal" }
+    ]
+  }
+}

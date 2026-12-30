@@ -1,0 +1,31 @@
+{
+  "id": "02-p2p-hybrid-mesh",
+  "category": "mesh",
+  "title": "Cluster Unified-ALPN P2P / Hybrid / Relay Mesh",
+  "summary": "Connect two NATed nodes through a unified single-port Cluster Seed (TLS 1.3 / QUIC ALPN mux): instant zero-trust E2EE Relay on first packet, background hole-punching upgrade, and seamless fallback.",
+  "tags": ["p2p", "hybrid", "relay", "cluster", "nat-traversal"],
+  "requiredExtensions": ["xray", "cluster"],
+  "readmePath": "02-p2p-hybrid-mesh/README.md",
+  "files": [
+    {
+      "path": "02-p2p-hybrid-mesh/README.md",
+      "kind": "doc",
+      "description": "Cluster Seed + Entry + Exit deployment steps"
+    },
+    {
+      "path": "02-p2p-hybrid-mesh/seed-manager.yaml",
+      "kind": "manager_config",
+      "description": "Xray-less Cluster Seed node (Control Plane + Signal + E2EE Relay)"
+    },
+    {
+      "path": "02-p2p-hybrid-mesh/entry-service.yaml",
+      "kind": "service_config",
+      "description": "Entry gateway dialing egress:default over node-shared cluster data bus"
+    },
+    {
+      "path": "02-p2p-hybrid-mesh/exit-service.yaml",
+      "kind": "service_config",
+      "description": "Exit node exporting egress:default over node-shared cluster data bus"
+    }
+  ]
+}

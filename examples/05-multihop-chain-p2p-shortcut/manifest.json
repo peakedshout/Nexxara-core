@@ -1,0 +1,26 @@
+{
+  "id": "05-multihop-chain-p2p-shortcut",
+  "category": "multihop",
+  "title": "Declarative Multi-Hop Chain (C1 -> S1 -> S2 -> C2) & Dynamic Shortcuts",
+  "summary": "Declare multi-hop overlay routes using chain:hop:s1->hop:s2->egress:* over the unified cluster data bus with hop-capable intermediate peers.",
+  "tags": ["multihop", "chain", "p2p-shortcut", "cluster"],
+  "requiredExtensions": ["xray", "cluster"],
+  "readmePath": "05-multihop-chain-p2p-shortcut/README.md",
+  "files": [
+    {
+      "path": "05-multihop-chain-p2p-shortcut/README.md",
+      "kind": "doc",
+      "description": "Multi-hop chain architecture, hop capabilities, and fallback behavior"
+    },
+    {
+      "path": "05-multihop-chain-p2p-shortcut/entry-chain-service.yaml",
+      "kind": "service_config",
+      "description": "C1 outbound using declarative chain:hop:s1->hop:s2->egress:*"
+    },
+    {
+      "path": "05-multihop-chain-p2p-shortcut/transit-hop-service.yaml",
+      "kind": "service_config",
+      "description": "Minimal transit hop placeholder service (hop capability enabled in runtime/cluster.yaml via hop.enable: true)"
+    }
+  ]
+}

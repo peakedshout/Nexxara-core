@@ -1,0 +1,30 @@
+_nexxara: manager
+localDir: ./
+addr: 127.0.0.1:0
+key: replace-with-32-byte-secret-key!
+linkMode: 0
+api:
+  listenAddr: 127.0.0.1:5202
+identity:
+  keyPath: ./seed.key
+  certPath: ./seed.crt
+  caCertPath: ./ca.crt
+  crlPath: ./crl.json
+cluster:
+  enable: true
+  driver: federation
+  clusterName: prod-mesh
+  nodeName: seed-1
+  tier: seed
+  listen:
+    - addr: tcp://0.0.0.0:5203
+      advertise: seed1.example.com:5203
+    - addr: udp://0.0.0.0:5203
+  capabilities:
+    signal:
+      enable: true
+      auxProbe:
+        - addr: tcp://0.0.0.0:5205
+        - addr: udp://0.0.0.0:5205
+    relay:
+      enable: true

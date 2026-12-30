@@ -1,0 +1,2888 @@
+openapi: 3.0.3
+info:
+  title: Nexxara Control Plane Management API
+  version: 1.0.0
+  description: >
+    Unified, security-hardened REST & Server-Sent Events (SSE) API served by Nexxara nodes
+    over local HTTP/TLS and cluster Tier-2 Step-Up proxying. Supports username/password or
+    bearerToken exchange into HMAC-SHA256 session tokens with server-enforced sliding idle
+    revocation (`sessionIdleMinutes`), Cluster Tier-2 short-lived Step-Up tokens
+    (`/proxy/auth/login`), pluggable multi-tenant Authenticator/Authorizer/AuditSink,
+    dynamic peer admission (`/api/v1/admission/*`), os.Root workspace sandboxing (raw YAML
+    checkout with canonical ETag optimistic locking), pre-save Xray config validation,
+    bi-directional visual Graph topology/authoring, standard Xray client ingress, unified
+    single-port TLS 1.3 / QUIC ALPN cluster federation, pluggable cluster route selectors,
+    and zero-intrusion push telemetry.
+
+servers:
+  - url: http://127.0.0.1:5202
+    description: Local loopback node management endpoint
+
+security:
+  - BearerAuth: []
+  - BasicAuth: []
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+    BasicAuth:
+      type: http
+      scheme: basic
+  schemas:
+    OkResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        path: { type: string }
+        action: { type: string }
+        etag: { type: string }
+        peerId: { type: string }
+    APIError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: UNAUTHORIZED }
+        message: { type: string }
+        details: {}
+    LoginRequest:
+      type: object
+      description: Authenticate with either username+password OR bearerToken; optional ttlMinutes/idleMinutes can only narrow (never extend) server caps.
+      properties:
+        username: { type: string, example: admin }
+        password: { type: string }
+        bearerToken: { type: string, description: "Static api.bearerToken exchanged once for a short-lived, idle-expiring, revocable nxs1.* session token" }
+        ttlMinutes: { type: integer, minimum: 1, description: "Optional requested absolute TTL in minutes (clamped to server cap)" }
+        idleMinutes: { type: integer, minimum: 1, description: "Optional requested sliding idle timeout in minutes (clamped to server cap)" }
+    LoginResponse:
+      type: object
+      required: [token, expiresAt, username, role]
+      properties:
+        token: { type: string, description: "Signed HMAC-SHA256 session Bearer token (nxs1.*)" }
+        expiresAt: { type: string, format: date-time }
+        idleTimeoutSeconds: { type: integer, format: int64, description: "Effective server-enforced sliding idle timeout in seconds (omitted when idle revocation is disabled)" }
+        idleExpiresAt: { type: string, format: date-time, description: "Current sliding idle deadline (omitted when idle revocation is disabled)" }
+        username: { type: string }
+        role: { type: string }
+    AuthPrincipal:
+      type: object
+      required: [username, role, method]
+      properties:
+        username: { type: string }
+        role: { type: string }
+        roles: { type: array, items: { type: string } }
+        tenantId: { type: string }
+        groups: { type: array, items: { type: string } }
+        scopes: { type: array, items: { type: string } }
+        method: { type: string, enum: [none, bearer, session, basic, admin-cert, plugin] }
+        jti: { type: string }
+        expiresAt: { type: string, format: date-time }
+        idleTimeoutSeconds: { type: integer, format: int64 }
+        idleExpiresAt: { type: string, format: date-time }
+        attributes:
+          type: object
+          additionalProperties: { type: string }
+    HealthResponse:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, example: ok }
+        version: { type: string }
+    ExtensionMeta:
+      type: object
+      required: [name, layer, version, description]
+      properties:
+        name: { type: string }
+        layer: { type: string }
+        version: { type: string }
+        description: { type: string }
+        capabilities:
+          type: array
+          items: { type: string }
+    APIInfo:
+      type: object
+      required: [core, version, apiVersion, minApiVersion, features]
+      properties:
+        core: { type: string }
+        version: { type: string }
+        apiVersion: { type: string, example: "1.0" }
+        minApiVersion: { type: string, example: "1.0" }
+        peerId: { type: string }
+        sessionTtlMinutes: { type: integer, description: "Effective server session absolute TTL cap in minutes" }
+        sessionIdleMinutes: { type: integer, description: "Effective server-enforced sliding idle timeout cap in minutes (omitted when disabled)" }
+        features: { type: array, items: { type: string } }
+        extensions:
+          type: array
+          items: { $ref: "#/components/schemas/ExtensionMeta" }
+    MonitorInfo:
+      type: object
+      properties:
+        rCount: { type: integer, format: uint64 }
+        wCount: { type: integer, format: uint64 }
+        rCountView: { type: string }
+        wCountView: { type: string }
+        rSpeed: { type: number }
+        wSpeed: { type: number }
+        rSpeedView: { type: string }
+        wSpeedView: { type: string }
+        createTime: { type: string, format: date-time }
+        deadTime: { type: string, format: date-time }
+        lifeDuration: { type: integer, format: int64 }
+        delay: { type: integer, format: int64 }
+    ManagerView:
+      type: object
+      properties:
+        workDir: { type: string }
+        linkMode: { type: string }
+        workKey: { type: string }
+        workAddress: { type: string }
+        workLife: { type: integer, format: int64, description: "Uptime in nanoseconds" }
+        workStart: { type: string, format: date-time }
+        editCount:
+          type: object
+          additionalProperties: { type: integer }
+        inMonitor: { $ref: "#/components/schemas/MonitorInfo" }
+        outMonitor: { $ref: "#/components/schemas/MonitorInfo" }
+        linkCount:
+          type: object
+          additionalProperties: { type: integer, format: uint64 }
+        sessionCount:
+          type: object
+          additionalProperties: { type: integer, format: uint64 }
+        engineCount:
+          type: object
+          additionalProperties: { type: integer, format: uint64 }
+    ReloadActionResult:
+      type: object
+      required: [path, action, ok]
+      properties:
+        path: { type: string }
+        action: { type: string }
+        ok: { type: boolean }
+        message: { type: string }
+    ReloadResult:
+      type: object
+      properties:
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/ReloadActionResult" }
+    NetworkChangeResponse:
+      type: object
+      required: [ok, notified]
+      properties:
+        ok: { type: boolean }
+        notified: { type: integer }
+    TransportStatusView:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string }
+        type: { type: string }
+        localPeer: { type: string }
+        activePath: { type: string }
+        localNat: { type: string }
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+    ViewManagerLinkUnit:
+      type: object
+      required: [id, path, state]
+      properties:
+        id: { type: string }
+        instanceId: { type: string, description: "Configured service instanceId (falls back to internal link id when unset)" }
+        path: { type: string }
+        engine: { type: string, enum: [xray, forward, proxy] }
+        state: { type: string }
+        cmd: { type: string }
+        preview: { type: string }
+        lastEvent: { type: string }
+        lastError: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        inMonitor: { $ref: "#/components/schemas/MonitorInfo" }
+        outMonitor: { $ref: "#/components/schemas/MonitorInfo" }
+        session:
+          type: object
+          additionalProperties: { type: string }
+        sessionCount:
+          type: object
+          additionalProperties: { type: integer, format: uint64 }
+        transports:
+          type: array
+          items: { $ref: "#/components/schemas/TransportStatusView" }
+    ForwardInboundConfig:
+      type: object
+      required: [tag, protocol]
+      properties:
+        tag: { type: string }
+        protocol: { type: string, enum: [listen, cluster, transport] }
+        listen: { type: string, description: "Local listen host:port when protocol=listen (e.g. 127.0.0.1:15000)" }
+        endpoint: { type: string, description: "Logical endpoint key published on cluster/transport bus when protocol=cluster|transport (e.g. service:nas)" }
+        backend: { type: string, description: "Transport backend name (required for transport; defaults to shared cluster bus for cluster)" }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+        networks: { type: array, items: { type: string, enum: [tcp, udp] } }
+        defaultOutbound: { type: string, description: "Optional per-inbound fallback outbound tag declared in outbounds" }
+        idleTimeoutSec: { type: integer, minimum: 0 }
+    ForwardOutboundConfig:
+      type: object
+      required: [tag, protocol, target]
+      properties:
+        tag: { type: string }
+        protocol: { type: string, enum: [direct, cluster, transport] }
+        target: { type: string, description: "Fixed host:port for direct, or logical target (service:nas, egress:hk, peer:node-c) for cluster/transport" }
+        endpoint: { type: string, description: "Optional explicit remote endpoint key override" }
+        backend: { type: string, description: "Transport backend name (required for transport; defaults to shared cluster bus for cluster)" }
+        mode: { type: string, enum: [auto, hybrid, direct, p2p, p2p_only, relay, relay_only, nxrpc, nxrpc_reverse, ssh, ssh_reverse] }
+        selector: { type: string }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+    ForwardRouteRule:
+      type: object
+      required: [outbound]
+      properties:
+        inbounds: { type: array, items: { type: string } }
+        networks: { type: array, items: { type: string, enum: [tcp, udp] } }
+        outbound: { type: string, description: "Must reference a tag declared in outbounds" }
+    ForwardRoutingConfig:
+      type: object
+      properties:
+        defaultOutbound: { type: string }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/ForwardRouteRule" }
+    ForwardConfig:
+      type: object
+      required: [inbounds, outbounds]
+      properties:
+        inbounds:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ForwardInboundConfig" }
+        outbounds:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ForwardOutboundConfig" }
+        routing: { $ref: "#/components/schemas/ForwardRoutingConfig" }
+    ServiceConfig:
+      type: object
+      description: "Unified service instance configuration across all engines (xray, forward, proxy). Pipeline sections (inbounds, outbounds, routing) live at the top level; engine-specific Xray extras live under optional xray or xrayFile."
+      required: [_nexxara, inbounds, outbounds]
+      properties:
+        _nexxara: { type: string, enum: [service] }
+        enable: { type: boolean }
+        instanceId: { type: string }
+        engine: { type: string, enum: [xray, forward, proxy], default: xray }
+        transports: { type: array, items: { type: object } }
+        inbounds: { type: array, minItems: 1, items: { type: object } }
+        outbounds: { type: array, minItems: 1, items: { type: object } }
+        routing: { type: object }
+        xrayFile: { type: string }
+        xray: { type: object, description: "Optional Xray-core engine extensions (log, dns, policy, fakedns, stats, api, etc.)" }
+        logger: { type: object }
+    ProxyAuthConfig:
+      type: object
+      properties:
+        username: { type: string }
+        password: { type: string }
+    ProxySniffingConfig:
+      type: object
+      properties:
+        enable: { type: boolean, description: "Enable non-destructive TLS ClientHello SNI and HTTP Host sniffing" }
+        routeOnly: { type: boolean, description: "Use sniffed domain for routing/logging only while dialing original destination IP" }
+    ProxyInboundConfig:
+      type: object
+      required: [tag, protocol]
+      properties:
+        tag: { type: string }
+        protocol: { type: string, enum: [mixed, socks5, http, cluster, transport] }
+        listen: { type: string, description: "Local proxy listen host:port when protocol=mixed|socks5|http (e.g. 127.0.0.1:10808)" }
+        endpoint: { type: string, description: "Logical egress endpoint key when protocol=cluster|transport (e.g. egress:default)" }
+        backend: { type: string }
+        networks: { type: array, items: { type: string, enum: [tcp, udp] } }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+        udp: { type: boolean, default: true, description: "Enable SOCKS5 UDP ASSOCIATE on mixed/socks5 inbounds" }
+        auth: { $ref: "#/components/schemas/ProxyAuthConfig" }
+        sniffing: { $ref: "#/components/schemas/ProxySniffingConfig" }
+        defaultOutbound: { type: string, description: "Must reference a tag declared in proxy.outbounds" }
+        idleTimeoutSec: { type: integer, minimum: 0 }
+    ProxyOutboundConfig:
+      type: object
+      required: [tag, protocol]
+      properties:
+        tag: { type: string }
+        protocol: { type: string, enum: [direct, block, cluster, transport] }
+        target: { type: string, description: "Cluster/transport logical target for cluster outbounds (e.g. egress:hk)" }
+        endpoint: { type: string }
+        backend: { type: string }
+        mode: { type: string, enum: [auto, hybrid, direct, p2p, p2p_only, relay, relay_only, nxrpc, nxrpc_reverse, ssh, ssh_reverse] }
+        selector: { type: string }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+        blockPrivate: { type: boolean, description: "SSRF guard: reject private/loopback/link-local destinations including DNS rebinding" }
+        allowedDomains: { type: array, items: { type: string } }
+        blockedDomains: { type: array, items: { type: string } }
+        dialTimeoutSec: { type: integer, minimum: 0 }
+    ProxyRouteRule:
+      type: object
+      required: [outbound]
+      properties:
+        inbounds: { type: array, items: { type: string } }
+        networks: { type: array, items: { type: string, enum: [tcp, udp] } }
+        protocols: { type: array, items: { type: string, enum: [tls, http] } }
+        domains: { type: array, items: { type: string }, description: "exact:, full:, suffix:, domain:, keyword:, regexp:, geosite:<code>[@attr], ext:<file.dat>:<code>[@attr], ext-domain:, ext-site:, or bare domain" }
+        cidrs: { type: array, items: { type: string }, description: "IP, CIDR, geoip:<code>, !geoip:<code>, geoip:!<code>, ext:<file.dat>:<code>, or ext-ip:<file.dat>:<code>" }
+        ports: { type: array, items: { type: string }, description: "Single port or lo-hi range" }
+        outbound: { type: string, description: "Must reference a tag declared in top-level outbounds" }
+    ProxyRoutingConfig:
+      type: object
+      properties:
+        defaultOutbound: { type: string }
+        domainStrategy: { type: string, enum: [AsIs, IPOnDemand], default: AsIs, description: "AsIs (default, no implicit DNS lookup) or IPOnDemand (resolve domain when evaluating CIDR/geoip rules)" }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/ProxyRouteRule" }
+    ProxyConfig:
+      type: object
+      required: [inbounds, outbounds]
+      properties:
+        inbounds:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ProxyInboundConfig" }
+        outbounds:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ProxyOutboundConfig" }
+        routing: { $ref: "#/components/schemas/ProxyRoutingConfig" }
+    EditViewUnit:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string }
+        tag: { type: string }
+        config: { type: object }
+    EditView:
+      type: object
+      properties:
+        service:
+          type: array
+          items: { $ref: "#/components/schemas/EditViewUnit" }
+    UnusedConfigsView:
+      type: object
+      properties:
+        service: { type: array, items: { type: string } }
+    TemplatesResponse:
+      type: object
+      properties:
+        presets:
+          type: object
+          additionalProperties: { type: object }
+        blocks:
+          type: object
+          additionalProperties: { type: object }
+    ValidateRequest:
+      type: object
+      properties:
+        path: { type: string, example: service/forward.yaml }
+        tag: { type: string, example: service }
+        content: { type: string }
+    ValidateIssue:
+      type: object
+      required: [level, path, message]
+      properties:
+        level: { type: string }
+        path: { type: string }
+        tag: { type: string }
+        field: { type: string }
+        line: { type: integer }
+        column: { type: integer }
+        message: { type: string }
+    ValidateResult:
+      type: object
+      required: [ok, scope]
+      properties:
+        ok: { type: boolean }
+        scope: { type: string }
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/ValidateIssue" }
+    LocalSessionRecord:
+      type: object
+      required: [id, active, startedAt]
+      properties:
+        id: { type: integer, format: uint64 }
+        instanceId: { type: string }
+        network: { type: string }
+        srcAddr: { type: string }
+        dstAddr: { type: string }
+        inboundTag: { type: string }
+        outboundTag: { type: string }
+        status: { type: string }
+        peerId: { type: string }
+        pathType: { type: string, enum: [local, direct, p2p, relay, ssh_forward, ssh_reverse], description: "Actual data-plane path established for this stream" }
+        pathTransport: { type: string, enum: [memory, quic, tcp, ssh], description: "Underlying data-plane transport protocol (in-memory loopback, UDP/QUIC, TCP, or SSH)" }
+        peerAddr: { type: string, description: "Underlying remote peer host:port (IPv4 or IPv6) observed on the established transport connection" }
+        remotePeerId: { type: string, description: "Verified cluster peerId of the remote endpoint" }
+        relayPeerId: { type: string, description: "Relay peerId when pathType is relay" }
+        active: { type: boolean }
+        rxBytes: { type: integer, format: uint64 }
+        txBytes: { type: integer, format: uint64 }
+        rxBps: { type: integer, format: uint64, description: "Server-measured monotonic sliding-window download rate (bytes/sec) for active sessions" }
+        txBps: { type: integer, format: uint64, description: "Server-measured monotonic sliding-window upload rate (bytes/sec) for active sessions" }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+    DiagPeerStatus:
+      type: object
+      required: [peerId, mode, state]
+      properties:
+        peerId: { type: string }
+        mode: { type: string }
+        state: { type: string }
+        activePath: { type: string }
+        localNat: { type: string }
+        remoteNat: { type: string }
+        ipv6Available: { type: boolean }
+        directRttMs: { type: integer, format: int64 }
+        relayRttMs: { type: integer, format: int64 }
+        activeRelayStreams: { type: integer, format: int64 }
+        upgrades: { type: integer, format: uint64 }
+        fallbacks: { type: integer, format: uint64 }
+        flapCount: { type: integer }
+        lastError: { type: string }
+    InstanceMetricsSample:
+      type: object
+      properties:
+        id: { type: string }
+        path: { type: string }
+        state: { type: string }
+        inReadBytes: { type: integer, format: uint64 }
+        inWriteBytes: { type: integer, format: uint64 }
+        inReadBps: { type: integer, format: uint64 }
+        inWriteBps: { type: integer, format: uint64 }
+        outReadBytes: { type: integer, format: uint64 }
+        outWriteBytes: { type: integer, format: uint64 }
+        outReadBps: { type: integer, format: uint64 }
+        outWriteBps: { type: integer, format: uint64 }
+    MetricsSnapshot:
+      type: object
+      properties:
+        timestamp: { type: string, format: date-time }
+        uptimeSec: { type: integer, format: int64 }
+        goroutines: { type: integer }
+        memAlloc: { type: integer, format: uint64 }
+        instances:
+          type: array
+          items: { $ref: "#/components/schemas/InstanceMetricsSample" }
+    InstanceEventData:
+      type: object
+      properties:
+        id: { type: string }
+        path: { type: string }
+        state: { type: string }
+        event: { type: string }
+        error: { type: string }
+    TunnelEventData:
+      type: object
+      properties:
+        localPeerId: { type: string }
+        signalOnline: { type: boolean }
+        localNat: { type: string }
+        peers:
+          type: array
+          items: { $ref: "#/components/schemas/DiagPeerStatus" }
+    Event:
+      type: object
+      required: [id, type, timestamp, data]
+      properties:
+        id: { type: integer, format: uint64 }
+        type:
+          type: string
+          enum: [metrics, instance, tunnel, graph, cluster]
+        timestamp: { type: string, format: date-time }
+        data:
+          oneOf:
+            - { $ref: "#/components/schemas/MetricsSnapshot" }
+            - { $ref: "#/components/schemas/InstanceEventData" }
+            - { $ref: "#/components/schemas/TunnelEventData" }
+            - { type: object }
+    ClusterEndpoint:
+      type: object
+      required: [name, transport]
+      properties:
+        name: { type: string }
+        transport: { type: string, enum: [cluster, nxrpc, nxrpc_reverse, xray] }
+        addr: { type: string }
+        endpointKey: { type: string }
+    ClusterExport:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [egress, service] }
+        name: { type: string }
+        protocol: { type: string }
+        endpointKey: { type: string }
+        address: { type: string }
+        port: { type: integer }
+        tags: { type: array, items: { type: string } }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+    ClusterTransportRule:
+      type: string
+      enum: ["", auto, prefer_udp, prefer_tcp, only_udp, only_tcp, deny]
+      description: "Data-plane protocol rule for a single stage (direct, p2p, or relay); empty inherits parent scope"
+    ClusterTransportPolicy:
+      type: object
+      description: "Per-stage data-plane transport policy (never affects cluster Seed control-plane connections)"
+      properties:
+        direct: { $ref: "#/components/schemas/ClusterTransportRule" }
+        p2p: { $ref: "#/components/schemas/ClusterTransportRule" }
+        relay: { $ref: "#/components/schemas/ClusterTransportRule" }
+    ClusterACLRule:
+      type: object
+      properties:
+        id: { type: string }
+        subjectPeers: { type: array, items: { type: string } }
+        subjectTags: { type: array, items: { type: string } }
+        allowExports: { type: array, items: { type: string } }
+        allowHops: { type: array, items: { type: string } }
+        allowSignals: { type: array, items: { type: string } }
+        allowTempExport: { type: boolean }
+        quota: { type: string }
+    ClusterGrantExport:
+      type: object
+      required: [peerId, kind, name]
+      properties:
+        peerId: { type: string }
+        kind: { type: string, enum: [egress, service] }
+        name: { type: string }
+        endpointKey: { type: string }
+    ClusterCapabilityGrant:
+      type: object
+      required: [subPeerId, issuerPeerId, issuedAt, expiresAt]
+      properties:
+        subPeerId: { type: string }
+        issuerPeerId: { type: string }
+        clusterName: { type: string }
+        policyVersion: { type: integer, format: uint64 }
+        allowExports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterGrantExport" }
+        allowHops: { type: array, items: { type: string } }
+        quota: { type: string }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        signature: { type: string, format: byte }
+    ClusterInviteRequest:
+      type: object
+      properties:
+        tier: { type: string, enum: [member, leaf], default: leaf }
+        nodeName: { type: string }
+        infra: { type: array, items: { type: string, enum: [signal, relay, hop] } }
+        tags: { type: array, items: { type: string } }
+        ttlSeconds: { type: integer, default: 3600 }
+        maxUses: { type: integer, default: 1 }
+        certTtlDays: { type: integer, default: 90 }
+    ClusterInviteView:
+      type: object
+      required: [tokenId, tier, maxUses, remainingUses, createdAt, expiresAt]
+      properties:
+        tokenId: { type: string }
+        joinToken: { type: string, description: "Populated only on initial creation; omitted from list responses" }
+        clusterName: { type: string }
+        tier: { type: string, enum: [member, leaf] }
+        nodeName: { type: string }
+        infra: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+        seedAddrs: { type: array, items: { type: string } }
+        caFingerprint: { type: string }
+        maxUses: { type: integer }
+        remainingUses: { type: integer }
+        certTtlDays: { type: integer }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    ClusterStatusView:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        driver: { type: string }
+        clusterName: { type: string }
+        localPeerId: { type: string }
+        nodeName: { type: string }
+        tier: { type: string, enum: [seed, member, leaf] }
+        infra: { type: array, items: { type: string, enum: [signal, relay, hop] } }
+        reachability: { type: string }
+        natType: { type: string, enum: [public, cone, symmetric, unknown], description: "Observed local NAT classification" }
+        visibility: { type: string }
+        stepUpTtlMinutes: { type: integer, description: "Server-enforced max absolute TTL in minutes for Step-Up sessions issued via /proxy/auth/login (default 60)" }
+        stepUpIdleMinutes: { type: integer, description: "Server-enforced sliding idle timeout in minutes for Step-Up sessions issued via /proxy/auth/login (default 15)" }
+        controlAddr: { type: string }
+        totalNodes: { type: integer }
+        onlineNodes: { type: integer }
+        absentSeeds: { type: integer }
+        reversePeers: { type: integer }
+        leafPeers: { type: integer }
+        partitioned: { type: boolean }
+        degraded: { type: boolean }
+        policyVersion: { type: integer, format: uint64 }
+        hasGrant: { type: boolean }
+        crlVersion: { type: integer, format: uint64 }
+        revokedCount: { type: integer }
+    ClusterMuxLimits:
+      type: object
+      description: Normalized data-plane multiplexing limits exchanged for 2-party Direct/P2P min(A, C) and 3-party Relay min(A, Relay, C) negotiation.
+      properties:
+        disabled: { type: boolean, description: "When true, the peer refuses multiplexing and negotiates single-stream non-mux transport." }
+        smuxMaxStreams: { type: integer, description: "Max concurrent streams per TCP/Relay smux v2 session." }
+        quicMaxStreams: { type: integer, description: "Max concurrent streams per UDP QUIC session." }
+        streamBufferKB: { type: integer, description: "Per-stream receive window in KiB." }
+        sessionBufferKB: { type: integer, description: "Per-session total receive buffer cap in KiB." }
+        idleTimeoutSec: { type: integer, description: "Idle pooled mux session reclamation timeout in seconds." }
+    ClusterMuxConfig:
+      type: object
+      properties:
+        enable: { type: boolean, description: "Default true; set false to disable multiplexing." }
+        profile: { type: string, enum: [low, balanced, high, disabled] }
+        smuxMaxStreams: { type: integer }
+        quicMaxStreams: { type: integer }
+        streamBufferKB: { type: integer }
+        sessionBufferKB: { type: integer }
+        idleTimeoutSec: { type: integer }
+    ClusterRelayRuntimeConfig:
+      type: object
+      properties:
+        maxBytesPerSec: { type: integer, format: int64 }
+        maxSessions: { type: integer }
+        mux: { $ref: "#/components/schemas/ClusterMuxConfig" }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportRule" }
+    ClusterHopCapabilityConfig:
+      type: object
+      properties:
+        enable: { type: boolean }
+    ClusterSeedSpec:
+      type: object
+      properties:
+        name: { type: string }
+        peerId: { type: string }
+        addrs: { type: array, items: { type: string } }
+    ClusterBootConfigView:
+      type: object
+      required: [driver, clusterName, nodeName, tier]
+      properties:
+        driver: { type: string }
+        clusterName: { type: string }
+        nodeName: { type: string }
+        tier: { type: string, enum: [seed, member, leaf] }
+        listen:
+          type: array
+          items:
+            type: object
+            properties:
+              addr: { type: string }
+              advertise: { type: string }
+        mptcp: { type: boolean }
+        signalEnable: { type: boolean }
+        relayEnable: { type: boolean }
+    LogEntry:
+      type: object
+      required: [seq, time, level, msg]
+      properties:
+        seq: { type: integer, format: int64 }
+        time: { type: string, format: date-time }
+        level: { type: string, enum: [DEBUG, INFO, WARN, LOG, ERROR, FATAL] }
+        component: { type: string }
+        msg: { type: string }
+        attrs:
+          type: object
+          additionalProperties: { type: string }
+    LogSnapshot:
+      type: object
+      required: [source, entries, totalBuffered, capacity, dropped, nextSeq]
+      properties:
+        source: { type: string, example: "node" }
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/LogEntry" }
+        totalBuffered: { type: integer }
+        capacity: { type: integer }
+        dropped: { type: integer, format: int64 }
+        nextSeq: { type: integer, format: int64 }
+        truncated: { type: boolean }
+    ClusterReverseLinkPolicy:
+      type: object
+      description: Hot-mutable active/standby ReverseRpc control-link redundancy policy.
+      properties:
+        mode:
+          type: string
+          enum: [auto, dual, cross_anchor, single]
+          description: "auto/dual (default): up to 2 concurrent ReverseRpc links (cross-anchor HA first, else same-anchor TCP+QUIC dual-stack); cross_anchor: standby only when a second distinct Seed/Signal anchor exists; single: strictly 1 active ReverseRpc link."
+        preferTransport:
+          type: string
+          enum: [auto, tcp, udp]
+          description: "Optional transport preference for Primary vs Standby selection on dual-stack anchors (default: auto)."
+    ClusterControlLinkPolicy:
+      type: object
+      description: Hot-mutable control-plane transport, automatic address discovery, and priority failback policy.
+      properties:
+        transport:
+          type: string
+          enum: [auto, prefer_tcp, prefer_udp, tcp_only, udp_only]
+          default: auto
+          description: "auto: allow tcp:// and udp:// preserving seed order; prefer_tcp/prefer_udp: prioritize chosen scheme within each anchor; tcp_only/udp_only: strictly restrict control-plane dials to one protocol."
+        discoverAddrs:
+          type: string
+          enum: [same_scheme, all, off]
+          default: same_scheme
+          description: "same_scheme (default): discover peer addresses matching schemes already in seeds[] (TCP-only seeds never silently switch to UDP); all: discover both tcp:// and udp:// ControlAddrs; off: strictly use configured seeds[].addrs only."
+        failback:
+          type: boolean
+          default: true
+          description: "When true, periodically probe degraded higher-priority seeds/transports after backoff expires so control traffic automatically fails back once healthy."
+    ClusterRuntimeConfig:
+      type: object
+      properties:
+        seeds:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterSeedSpec" }
+        tags: { type: array, items: { type: string } }
+        reachability: { type: string, enum: [public, nat, outbound_only] }
+        exports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterExport" }
+        dataEndpoints:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterEndpoint" }
+        acls:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterACLRule" }
+        mux: { $ref: "#/components/schemas/ClusterMuxConfig" }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+        reverseLink: { $ref: "#/components/schemas/ClusterReverseLinkPolicy" }
+        controlLink: { $ref: "#/components/schemas/ClusterControlLinkPolicy" }
+        relay: { $ref: "#/components/schemas/ClusterRelayRuntimeConfig" }
+        hop: { $ref: "#/components/schemas/ClusterHopCapabilityConfig" }
+        visibility: { type: string, enum: [none, summary, instances] }
+        trustAdminCert: { type: boolean }
+        stepUpTtlMinutes: { type: integer }
+        stepUpIdleMinutes: { type: integer }
+        leaseTtlSeconds: { type: integer }
+        syncIntervalSec: { type: integer }
+        seedLostTtlSec: { type: integer }
+        grantTtlSeconds: { type: integer }
+    ClusterConfigView:
+      type: object
+      required: [boot, runtime]
+      properties:
+        boot: { $ref: "#/components/schemas/ClusterBootConfigView" }
+        runtime: { $ref: "#/components/schemas/ClusterRuntimeConfig" }
+        runtimeFile: { type: string, example: "runtime/cluster.yaml" }
+        warnings:
+          type: array
+          items: { type: string }
+          description: Non-fatal runtime configuration warnings (e.g. startup hop.enable safety clamp when CA cert lacks hop authorization, or controlLink.transport filtering out all configured seeds[] addresses).
+    ClusterNATProtoProbeResult:
+      type: object
+      required: [proto, supported, natType, p2pCapable]
+      properties:
+        proto: { type: string, enum: [udp, tcp] }
+        supported: { type: boolean }
+        primaryUrl: { type: string }
+        auxUrl: { type: string }
+        localAddr: { type: string }
+        observedPrimary: { type: string }
+        observedAux: { type: string }
+        natType: { type: string, enum: [public, cone, symmetric, unknown] }
+        p2pCapable: { type: string, enum: [yes, partial, unknown, no] }
+        latencyMs: { type: integer }
+        error: { type: string }
+    ClusterNATProbeResult:
+      type: object
+      required: [peerId, reachability, hasAuxProbe, p2pReady, summary, probedAt]
+      properties:
+        peerId: { type: string }
+        reachability: { type: string }
+        signalPeerId: { type: string }
+        signalNodeName: { type: string }
+        hasAuxProbe: { type: boolean }
+        udp: { $ref: "#/components/schemas/ClusterNATProtoProbeResult" }
+        tcp: { $ref: "#/components/schemas/ClusterNATProtoProbeResult" }
+        p2pReady: { type: string, enum: [yes, partial, unknown, no] }
+        summary: { type: string }
+        warnings:
+          type: array
+          items: { type: string }
+        probedAt: { type: string, format: date-time }
+    SSHTransportConfig:
+      type: object
+      properties:
+        addr: { type: string }
+        listenAddr: { type: string }
+        target: { type: string }
+        remoteBind: { type: string }
+        username: { type: string }
+        password: { type: string, format: password }
+        privateKeyPath: { type: string }
+        privateKeyPem: { type: string }
+        privateKeyPassphrase: { type: string, format: password }
+        hostKeyFingerprint: { type: string }
+        knownHostsPath: { type: string }
+        insecureSkipHostKey: { type: boolean }
+        hostKeyPath: { type: string }
+        hostKeyPem: { type: string }
+        authorizedKeys: { type: array, items: { type: string } }
+        authorizedKeysPath: { type: string }
+        allowedUsers: { type: array, items: { type: string } }
+        dialTimeoutSec: { type: integer }
+        keepAliveSec: { type: integer }
+        keepAliveMaxMissed: { type: integer }
+        mptcp: { type: boolean }
+    ClusterNodeView:
+      type: object
+      required: [peerId, tier, state]
+      properties:
+        peerId: { type: string }
+        nodeName: { type: string }
+        tier: { type: string, enum: [seed, member, leaf] }
+        infra: { type: array, items: { type: string, enum: [signal, relay, hop] } }
+        exports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterExport" }
+        tags: { type: array, items: { type: string } }
+        features: { type: array, items: { type: string } }
+        reachability: { type: string, enum: [public, nat, outbound_only] }
+        natType: { type: string, enum: [public, cone, symmetric, unknown], description: "Observed NAT classification advertised by the node" }
+        controlAddr: { type: string }
+        controlAddrs: { type: array, items: { type: string } }
+        auxProbeUrls: { type: array, items: { type: string } }
+        relayUrls: { type: array, items: { type: string } }
+        mux: { $ref: "#/components/schemas/ClusterMuxLimits" }
+        relayMux: { $ref: "#/components/schemas/ClusterMuxLimits" }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+        relayTransportPolicy: { $ref: "#/components/schemas/ClusterTransportRule" }
+        visibility: { type: string, enum: [none, summary, instances] }
+        state: { type: string, enum: [online, absent, degraded, offline, left, revoked] }
+        viaReverseRpc: { type: boolean }
+        epoch: { type: integer, format: int64 }
+        seq: { type: integer, format: uint64 }
+        rttMs: { type: integer, format: int64 }
+        lastSeen: { type: string, format: date-time }
+        dataEndpoints:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterEndpoint" }
+        isSelf: { type: boolean }
+    ClusterInstanceBrief:
+      type: object
+      required: [id, path, engine, status]
+      properties:
+        id: { type: string }
+        instanceId: { type: string, description: "Configured service instanceId" }
+        path: { type: string }
+        engine: { type: string }
+        status: { type: string }
+    ClusterNodeSummary:
+      type: object
+      required: [peerId, visibility, uptimeSec, instanceCount, collectedAt]
+      properties:
+        peerId: { type: string }
+        nodeName: { type: string }
+        tier: { type: string, enum: [seed, member, leaf] }
+        infra: { type: array, items: { type: string, enum: [signal, relay, hop] } }
+        exports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterExport" }
+        features: { type: array, items: { type: string } }
+        visibility: { type: string }
+        stepUpTtlMinutes: { type: integer, description: "Server-enforced max absolute TTL in minutes for Step-Up sessions issued via /proxy/auth/login (default 60)" }
+        stepUpIdleMinutes: { type: integer, description: "Server-enforced sliding idle timeout in minutes for Step-Up sessions issued via /proxy/auth/login (default 15)" }
+        degraded: { type: boolean }
+        uptimeSec: { type: integer, format: int64 }
+        instanceCount: { type: integer }
+        inRxBytes: { type: integer, format: uint64 }
+        inTxBytes: { type: integer, format: uint64 }
+        outRxBytes: { type: integer, format: uint64 }
+        outTxBytes: { type: integer, format: uint64 }
+        instances:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterInstanceBrief" }
+        collectedAt: { type: string, format: date-time }
+    ClusterPolicyView:
+      type: object
+      required: [version, acls]
+      properties:
+        version: { type: integer, format: uint64 }
+        clusterName: { type: string }
+        issuerPeerId: { type: string }
+        issuedAt: { type: string, format: date-time }
+        acls:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterACLRule" }
+    ClusterLeafSessionView:
+      type: object
+      required: [peerId, connectedAt, lastSeen]
+      properties:
+        peerId: { type: string }
+        nodeName: { type: string }
+        tags: { type: array, items: { type: string } }
+        connectedAt: { type: string, format: date-time }
+        lastSeen: { type: string, format: date-time }
+        viaReverseRpc: { type: boolean }
+        policyVersion: { type: integer, format: uint64 }
+        grantExpiresAt: { type: string, format: date-time }
+        quota: { type: string }
+        authorizedExports: { type: array, items: { type: string } }
+        tempExports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterExport" }
+    ClusterResolveCandidate:
+      type: object
+      required: [peerId, rttMs, selected]
+      properties:
+        peerId: { type: string }
+        nodeName: { type: string }
+        tier: { type: string, enum: [seed, member, leaf] }
+        reachability: { type: string }
+        rttMs: { type: integer, format: int64 }
+        tags: { type: array, items: { type: string } }
+        selected: { type: boolean }
+    ClusterResolveDetail:
+      type: object
+      required: [target, selector, selected, candidates]
+      properties:
+        target: { type: string }
+        selector: { type: string }
+        selected: { $ref: "#/components/schemas/ClusterRouteRecord" }
+        matchedExport: { $ref: "#/components/schemas/ClusterExport" }
+        inferredMode: { type: string, enum: [auto, hybrid, relay_only, nxrpc, nxrpc_reverse] }
+        candidates:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterResolveCandidate" }
+    AdmissionEntry:
+      type: object
+      required: [peerId]
+      properties:
+        peerId: { type: string }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    AdmissionPolicyView:
+      type: object
+      required: [enabled, mode, scopeTiers, blacklist, whitelist]
+      properties:
+        enabled: { type: boolean }
+        mode: { type: string, enum: [denylist, allowlist] }
+        scopeTiers: { type: array, items: { type: string, enum: [seed, member, leaf] } }
+        blacklist:
+          type: array
+          items: { $ref: "#/components/schemas/AdmissionEntry" }
+        whitelist:
+          type: array
+          items: { $ref: "#/components/schemas/AdmissionEntry" }
+    ClusterRouteRecord:
+      type: object
+      required: [peerId, tier, epoch, seq, state]
+      properties:
+        peerId: { type: string }
+        publicKey: { type: string, format: byte }
+        certPem: { type: string, format: byte }
+        clusterName: { type: string }
+        nodeName: { type: string }
+        tier: { type: string, enum: [seed, member, leaf] }
+        infra: { type: array, items: { type: string, enum: [signal, relay, hop] } }
+        exports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterExport" }
+        tags: { type: array, items: { type: string } }
+        features: { type: array, items: { type: string } }
+        reachability: { type: string }
+        natType: { type: string }
+        controlAddr: { type: string }
+        controlAddrs: { type: array, items: { type: string } }
+        auxProbeUrls: { type: array, items: { type: string } }
+        relayUrls: { type: array, items: { type: string } }
+        visibility: { type: string }
+        mux: { $ref: "#/components/schemas/ClusterMuxLimits" }
+        relayMux: { $ref: "#/components/schemas/ClusterMuxLimits" }
+        transportPolicy: { $ref: "#/components/schemas/ClusterTransportPolicy" }
+        relayTransportPolicy: { type: string, enum: [auto, prefer_udp, prefer_tcp, udp_only, tcp_only, deny] }
+        dataEndpoints:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterEndpoint" }
+        epoch: { type: integer, format: int64 }
+        seq: { type: integer, format: uint64 }
+        leaseTtlSec: { type: integer }
+        state: { type: string, enum: [online, absent, degraded, offline, left, revoked] }
+        updatedAt: { type: string, format: date-time }
+        signature: { type: string, format: byte }
+    ClusterSelectorsResponse:
+      type: object
+      required: [selectors]
+      properties:
+        selectors:
+          type: array
+          items: { type: string }
+    GraphPosition:
+      type: object
+      properties:
+        x: { type: number }
+        y: { type: number }
+    GraphNode:
+      type: object
+      required: [id, kind, label]
+      properties:
+        id: { type: string }
+        kind:
+          type: string
+          enum: [node, external_client, external_instance, instance, inbound, router, outbound, transport, peer, cluster_seed, cluster_member, cluster_leaf, cluster_infra]
+        parentId: { type: string }
+        label: { type: string }
+        status: { type: string }
+        position: { $ref: "#/components/schemas/GraphPosition" }
+        spec: { type: object }
+        metrics: { type: object }
+    GraphEdge:
+      type: object
+      required: [id, source, target, kind]
+      properties:
+        id: { type: string }
+        source: { type: string }
+        target: { type: string }
+        kind:
+          type: string
+          enum: [ingress, route, bind, tunnel, signal, federation, leaf_attach, instance_link, cascade]
+        label: { type: string }
+        state: { type: string }
+        spec: { type: object }
+        metrics: { type: object }
+    GraphDocument:
+      type: object
+      properties:
+        version: { type: string, example: "1" }
+        scope: { type: string, enum: [node, instances, instance, cluster] }
+        instancePath: { type: string }
+        instanceId: { type: string }
+        enable: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+        nodes:
+          type: array
+          items: { $ref: "#/components/schemas/GraphNode" }
+        edges:
+          type: array
+          items: { $ref: "#/components/schemas/GraphEdge" }
+    GraphLayout:
+      type: object
+      properties:
+        positions:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/GraphPosition" }
+        notes:
+          type: object
+          additionalProperties: { type: string }
+        scopes:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/GraphLayout" }
+    InstanceLinkRequest:
+      type: object
+      required: [fromPath, toPath, linkType]
+      properties:
+        fromPath: { type: string, example: "service/edge.yaml" }
+        toPath: { type: string, example: "service/agent.yaml" }
+        linkType: { type: string, enum: [nxrpc_reverse, nxrpc_forward, local_port] }
+        network: { type: string, enum: [tcp, quic, tls, ws, wss] }
+        listenAddr: { type: string, example: "127.0.0.1:19443" }
+        nodeName: { type: string, example: "intranet-agent-01" }
+        dryRun: { type: boolean, default: true }
+    InstanceLinkNodePatch:
+      type: object
+      required: [path, serviceYaml]
+      properties:
+        path: { type: string }
+        serviceYaml: { type: string }
+    InstanceLinkResult:
+      type: object
+      required: [valid, applied, linkType, from, to]
+      properties:
+        valid: { type: boolean }
+        applied: { type: boolean }
+        reloaded: { type: boolean }
+        linkType: { type: string }
+        uuid: { type: string }
+        from: { $ref: "#/components/schemas/InstanceLinkNodePatch" }
+        to: { $ref: "#/components/schemas/InstanceLinkNodePatch" }
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/ValidateIssue" }
+    CertAssetMeta:
+      type: object
+      required: [name, certFile, notBefore, notAfter, sha256, hasKey]
+      description: Workspace-managed TLS certificate metadata (private key material is NEVER returned)
+      properties:
+        name: { type: string }
+        certFile: { type: string, example: "certs/edge-tls.crt" }
+        keyFile: { type: string, example: "certs/edge-tls.key" }
+        subject: { type: string }
+        dnsNames: { type: array, items: { type: string } }
+        ipAddresses: { type: array, items: { type: string } }
+        notBefore: { type: string, format: date-time }
+        notAfter: { type: string, format: date-time }
+        sha256: { type: string }
+        hasKey: { type: boolean }
+        protected:
+          type: boolean
+          description: True for system identity, management API TLS, or CA certificates that cannot be overwritten or deleted via /api/v1/assets/certs
+    CertUploadRequest:
+      type: object
+      required: [name, certPem, keyPem]
+      properties:
+        name: { type: string }
+        certPem: { type: string }
+        keyPem: { type: string }
+    GeoAssetMeta:
+      type: object
+      required: [name, file, kind, sizeBytes, sha256, updatedAt]
+      description: Workspace-managed Geo .dat asset metadata stored under geodata/ inside os.Root
+      properties:
+        name: { type: string, example: "geoip.dat" }
+        file: { type: string, example: "geodata/geoip.dat" }
+        kind: { type: string, enum: [geoip, geosite, custom] }
+        sizeBytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        updatedAt: { type: string, format: date-time }
+        codeCount: { type: integer }
+        source: { type: string, maxLength: 256, description: "Optional provenance/source label persisted in geodata/.meta.json (SHA-256 bound)" }
+        tags:
+          type: array
+          maxItems: 16
+          items: { type: string, maxLength: 64 }
+          description: Optional operator tags persisted in geodata/.meta.json (SHA-256 bound)
+    GeoAssetMetaPatchRequest:
+      type: object
+      description: Partial update for optional Geo asset provenance/tags (omit a field to leave unchanged; pass empty string or empty array to clear)
+      properties:
+        source: { type: string, maxLength: 256 }
+        tags:
+          type: array
+          maxItems: 16
+          items: { type: string, maxLength: 64 }
+    GeoCodesResponse:
+      type: object
+      required: [name, sha256, total, codes]
+      properties:
+        name: { type: string }
+        sha256: { type: string }
+        total: { type: integer }
+        codes:
+          type: array
+          items: { type: string }
+    GeoUploadInitRequest:
+      type: object
+      required: [totalBytes]
+      properties:
+        totalBytes: { type: integer, format: int64, minimum: 1, maximum: 33554432, description: "Total byte length of the uploaded payload stream (compressed length when gzip=true)" }
+        sha256: { type: string, description: "Optional expected lowercase hex SHA-256 of the uncompressed .dat file" }
+        gzip: { type: boolean, description: "When true, uploaded chunks form a gzip stream decompressed at commit time (uncompressed cap 32 MiB)" }
+        source: { type: string, maxLength: 256, description: "Optional source/provenance label saved to geodata/.meta.json upon commit" }
+        tags:
+          type: array
+          maxItems: 16
+          items: { type: string, maxLength: 64 }
+          description: Optional custom tags saved to geodata/.meta.json upon commit
+    GeoUploadInitResponse:
+      type: object
+      required: [uploadId, chunkBytes, expiresAt]
+      properties:
+        uploadId: { type: string }
+        chunkBytes: { type: integer, example: 1572864 }
+        expiresAt: { type: string, format: date-time }
+    GeoUploadPartResponse:
+      type: object
+      required: [ok, uploadId, part, bytes]
+      properties:
+        ok: { type: boolean }
+        uploadId: { type: string }
+        part: { type: integer }
+        bytes: { type: integer }
+    GeoDeleteResponse:
+      type: object
+      required: [ok, deleted]
+      properties:
+        ok: { type: boolean }
+        deleted: { type: string }
+    KeygenRequest:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [reality_x25519, wireguard, ssh_ed25519, self_signed_tls] }
+        dnsNames: { type: array, items: { type: string } }
+        ipAddresses: { type: array, items: { type: string } }
+        ttlDays: { type: integer, minimum: 1, maximum: 3650 }
+        saveAs: { type: string, description: "Optional safe cert asset name under certs/ for self_signed_tls" }
+    KeygenResult:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string }
+        privateKey: { type: string }
+        publicKey: { type: string }
+        shortId: { type: string }
+        certPem: { type: string }
+        keyPem: { type: string }
+        savedCert: { $ref: "#/components/schemas/CertAssetMeta" }
+    GraphCompileResult:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        serviceYaml: { type: string }
+        serviceConfig: { type: object }
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/ValidateIssue" }
+    GraphApplyResponse:
+      type: object
+      required: [ok, path, serviceYaml]
+      properties:
+        ok: { type: boolean }
+        path: { type: string }
+        serviceYaml: { type: string }
+    MeshOutletSpec:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        allowIps: { type: array, items: { type: string } }
+        allowPorts: { type: string }
+        defaultDeny: { type: boolean }
+    MeshNodeSpec:
+      type: object
+      required: [id, peerId, role]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        peerId: { type: string }
+        role:
+          type: string
+          enum: [entry, transit, egress, gateway]
+          description: "Topology archetype: entry | transit (0x05 L4 forwarder) | egress (open or allowlist+defaultDeny) | gateway"
+        tier:
+          type: string
+          enum: [seed, member, leaf]
+          description: "Cluster membership tier bound into CA certificate"
+        infra:
+          type: array
+          items: { type: string, enum: [signal, relay, hop] }
+          description: "Infrastructure supply capabilities (forbidden on leaf)"
+        exports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterExport" }
+          description: "Routable business outlets (egress / service)"
+        tags:
+          type: array
+          items: { type: string }
+          description: "Optional free-form scheduling tags (e.g. hk, cn2)"
+        keyPath: { type: string }
+        certPath: { type: string }
+        caCertPath: { type: string }
+        allowChainForward: { type: boolean }
+        outlets:
+          type: array
+          items: { $ref: "#/components/schemas/MeshOutletSpec" }
+        externalInbounds:
+          type: array
+          items: { type: object }
+        allowIps: { type: array, items: { type: string } }
+        allowPorts: { type: string }
+        defaultDeny: { type: boolean }
+    MeshLinkSpec:
+      type: object
+      required: [fromNode, toNode]
+      properties:
+        id: { type: string }
+        fromNode: { type: string }
+        toNode: { type: string }
+        viaNodes: { type: array, items: { type: string }, description: "Ordered 0x05 transit node IDs" }
+        targetEndpoint: { type: string, description: "Named 0x06 outlet endpoint on toNode (<target>#<endpoint>)" }
+        mode: { type: string, enum: [auto, direct, p2p, relay, hybrid, p2p_only, relay_only] }
+        uuid: { type: string }
+    MeshGraphSpec:
+      type: object
+      required: [nodes]
+      properties:
+        defaultMode: { type: string, enum: [auto, direct, p2p, relay, hybrid, p2p_only, relay_only] }
+        nodes:
+          type: array
+          items: { $ref: "#/components/schemas/MeshNodeSpec" }
+        links:
+          type: array
+          items: { $ref: "#/components/schemas/MeshLinkSpec" }
+    MeshCompiledNode:
+      type: object
+      required: [nodeId, peerId]
+      properties:
+        nodeId: { type: string }
+        peerId: { type: string }
+        role: { type: string, enum: [entry, transit, egress, gateway] }
+        tier: { type: string, enum: [seed, member, leaf] }
+        infra: { type: array, items: { type: string, enum: [signal, relay, hop] } }
+        exports:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterExport" }
+        tags: { type: array, items: { type: string } }
+        servicePath: { type: string, description: "Omitted for pure cluster-layer transit/infra nodes without data-plane services" }
+        serviceYaml: { type: string, description: "Omitted for pure cluster-layer transit/infra nodes without data-plane services" }
+        serviceConfig: { type: object }
+        managerPath: { type: string, example: "manager.yaml" }
+        managerClusterYaml: { type: string, description: "Secret-free immutable manager.yaml identity + cluster boot skeleton" }
+        clusterRuntimePath: { type: string, example: "runtime/cluster.yaml" }
+        clusterRuntimeYaml: { type: string, description: "Mutable cluster runtime configuration skeleton (runtime/cluster.yaml)" }
+    MeshCompileResult:
+      type: object
+      required: [valid, nodes]
+      properties:
+        valid: { type: boolean }
+        nodes:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/MeshCompiledNode" }
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/ValidateIssue" }
+
+paths:
+  /api/v1/auth/login:
+    post:
+      summary: Authenticate with username/password (rate-limited) and issue a signed session Bearer token
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Session token issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "429":
+          description: Brute-force rate limit exceeded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke the active session Bearer token immediately
+      tags: [Auth]
+      responses:
+        "200":
+          description: Logged out
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/auth/me:
+    get:
+      summary: Inspect current authenticated principal and auth method
+      tags: [Auth]
+      responses:
+        "200":
+          description: Principal info
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthPrincipal" }
+
+  /api/v1/health:
+    get:
+      summary: Node health check
+      tags: [Node]
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /api/v1/info:
+    get:
+      summary: Node metadata, PeerID, API contract negotiation, and compiled extensions
+      tags: [Node]
+      responses:
+        "200":
+          description: Node info with apiVersion/minApiVersion negotiation and compiled extensions[]
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIInfo" }
+  /api/v1/node/status:
+    get:
+      summary: Aggregated node status, traffic counters, and instance counts
+      tags: [Node]
+      responses:
+        "200":
+          description: ManagerView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagerView" }
+  /api/v1/node/config:
+    get:
+      summary: Active node manager configuration (secrets redacted as ***)
+      tags: [Node]
+      responses:
+        "200":
+          description: Redacted ManagerConfig
+          content:
+            application/json:
+              schema: { type: object }
+  /api/v1/node/reload:
+    get:
+      summary: Inspect most recent reload diff result
+      tags: [Node]
+      responses:
+        "200":
+          description: ReloadResult
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReloadResult" }
+    post:
+      summary: Pre-validated configuration diff reload with rollback on failure
+      tags: [Node]
+      responses:
+        "200":
+          description: ReloadResult
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReloadResult" }
+  /api/v1/node/network-change:
+    post:
+      summary: Notify active tunnel transports of an OS interface or network transition (Wi-Fi <-> cellular) to reset P2P anti-flapping backoff immediately
+      tags: [Node]
+      responses:
+        "200":
+          description: Network change notification broadcast result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NetworkChangeResponse" }
+  /api/v1/node/stop:
+    post:
+      summary: Gracefully shut down the node manager
+      tags: [Node]
+      responses:
+        "202":
+          description: Shutdown scheduled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+
+  /api/v1/instances:
+    get:
+      summary: List all managed Xray instances and live traffic/transport state
+      tags: [Instances]
+      responses:
+        "200":
+          description: Array of ViewManagerLinkUnit
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ViewManagerLinkUnit" }
+  /api/v1/instances/{path}:
+    get:
+      summary: Inspect one managed instance
+      tags: [Instances]
+      parameters:
+        - { in: path, name: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: ViewManagerLinkUnit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ViewManagerLinkUnit" }
+  /api/v1/instances/{path}/start:
+    post:
+      summary: Start an instance
+      tags: [Instances]
+      parameters: [{ in: path, name: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/instances/{path}/stop:
+    post:
+      summary: Stop an instance
+      tags: [Instances]
+      parameters: [{ in: path, name: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: Stopped
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/instances/{path}/restart:
+    post:
+      summary: Restart an instance
+      tags: [Instances]
+      parameters: [{ in: path, name: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: Restarted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/instances/{path}/reload:
+    post:
+      summary: Reload an instance
+      tags: [Instances]
+      parameters: [{ in: path, name: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: Reloaded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/logs:
+    get:
+      summary: Query buffered structured node service logs (default JSON snapshot; supports format=text, follow=true live streaming, and synchronous cross-node cluster proxy when follow!=true)
+      tags: [Node]
+      parameters:
+        - { in: query, name: tail, schema: { type: integer, default: 200, maximum: 5000 } }
+        - { in: query, name: afterSeq, schema: { type: integer, format: int64 }, description: Return only entries with seq > afterSeq for incremental polling }
+        - { in: query, name: level, schema: { type: string, enum: [debug, info, warn, log, error, fatal] } }
+        - { in: query, name: component, schema: { type: string }, description: Filter by component substring (e.g. cluster, api) }
+        - { in: query, name: q, schema: { type: string }, description: Case-insensitive keyword search across message and attrs }
+        - { in: query, name: since, schema: { type: string, format: date-time } }
+        - { in: query, name: format, schema: { type: string, enum: [json, text], default: json } }
+        - { in: query, name: follow, schema: { type: boolean, default: false }, description: Replay matching history then stream live entries (NDJSON for json, plain lines for text) }
+      responses:
+        "200":
+          description: Structured LogSnapshot (JSON), plain text lines, or live follow stream
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogSnapshot" }
+            application/x-ndjson:
+              schema: { type: string }
+            text/plain:
+              schema: { type: string }
+  /api/v1/instances/{path}/logs:
+    get:
+      summary: Query buffered structured instance logs or follow live log stream (default JSON snapshot; synchronous snapshots supported over cluster proxy)
+      tags: [Instances]
+      parameters:
+        - { in: path, name: path, required: true, schema: { type: string } }
+        - { in: query, name: tail, schema: { type: integer, default: 200, maximum: 5000 } }
+        - { in: query, name: afterSeq, schema: { type: integer, format: int64 } }
+        - { in: query, name: level, schema: { type: string, enum: [debug, info, warn, log, error, fatal] } }
+        - { in: query, name: component, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: since, schema: { type: string, format: date-time } }
+        - { in: query, name: format, schema: { type: string, enum: [json, text], default: json } }
+        - { in: query, name: follow, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: Structured LogSnapshot (JSON), plain text lines, or live follow stream
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogSnapshot" }
+            application/x-ndjson:
+              schema: { type: string }
+            text/plain:
+              schema: { type: string }
+
+  /api/v1/configs:
+    get:
+      summary: View all workspace configuration files grouped by tag
+      tags: [Configs]
+      responses:
+        "200":
+          description: EditView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditView" }
+  /api/v1/configs/reload:
+    post:
+      summary: Rescan workspace config files in the editor index (call POST /api/v1/node/reload to reconcile added/removed runtime service instances)
+      tags: [Configs]
+      parameters: [{ in: query, name: tag, schema: { type: string } }]
+      responses:
+        "200":
+          description: Reloaded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/configs/rename:
+    post:
+      summary: Atomically rename a workspace configuration file inside os.Root (reloads node by default)
+      tags: [Configs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              properties:
+                from: { type: string, description: "Existing workspace config path (e.g. service/old.yaml)" }
+                to: { type: string, description: "New workspace config path within the same tag (e.g. service/new.yaml)" }
+                reload: { type: boolean, default: true, description: "Whether to trigger Manager.Reload() after renaming" }
+      responses:
+        "200":
+          description: Renamed
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  from: { type: string }
+                  to: { type: string }
+                  path: { type: string }
+                  reloaded: { type: boolean }
+                  etag: { type: string }
+        "400":
+          description: Invalid path or cross-tag rename
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: Source config not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "409":
+          description: Target config already exists
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/configs/item:
+    get:
+      summary: Inspect one configuration file (JSON checkout by default, or unmodified raw YAML/JSON/TOML bytes with ETag when raw=true or Accept=text/plain)
+      tags: [Configs]
+      parameters:
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: full, schema: { type: boolean } }
+        - { in: query, name: raw, schema: { type: boolean }, description: "Return raw unmodified file bytes as text/plain with ETag and X-Config-Path headers" }
+      responses:
+        "200":
+          description: Decoded config JSON or raw text/plain bytes
+          headers:
+            ETag:
+              schema: { type: string }
+              description: Content hash returned when raw=true
+            X-Config-Path:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object }
+            text/plain:
+              schema: { type: string }
+    put:
+      summary: Save or update a configuration file (YAML/JSON/TOML, pre-validated and sandboxed inside os.Root)
+      tags: [Configs]
+      parameters:
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: header, name: If-Match, required: false, schema: { type: string }, description: "Optional ETag for optimistic concurrency protection (returns 412 on mismatch)" }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+          text/plain:
+            schema: { type: string }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+        "412":
+          description: Precondition Failed (ETag mismatch)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+    delete:
+      summary: Delete a configuration file (sandboxed inside os.Root)
+      tags: [Configs]
+      parameters: [{ in: query, name: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/configs/validate:
+    post:
+      summary: Validate workspace configs or dry-run validate inline native Xray YAML/JSON/TOML
+      tags: [Configs]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ValidateRequest" }
+      responses:
+        "200":
+          description: Validation result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidateResult" }
+  /api/v1/configs/unused:
+    get:
+      summary: List unreferenced configuration files
+      tags: [Configs]
+      responses:
+        "200":
+          description: UnusedConfigsView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnusedConfigsView" }
+  /api/v1/templates:
+    get:
+      summary: Fetch ready-to-use native Xray + Nexxara configuration presets
+      tags: [Configs]
+      responses:
+        "200":
+          description: Preset & block templates
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplatesResponse" }
+
+  /api/v1/graph/topology:
+    get:
+      summary: Full runtime + declarative topology graph for this node (including standard Xray clients and cluster contributors)
+      tags: [Graph]
+      responses:
+        "200":
+          description: GraphDocument
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphDocument" }
+  /api/v1/graph/instances:
+    get:
+      summary: Aggregated multi-instance topology graph (scope=instances) showing cross-instance nxrpc links, local port cascades, and external tunnel targets
+      tags: [Graph]
+      responses:
+        "200":
+          description: GraphDocument (scope=instances)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphDocument" }
+  /api/v1/graph/instances/link:
+    post:
+      summary: Compile (and optionally atomically apply with dual-file rollback) a paired link between two local service instances
+      tags: [Graph]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstanceLinkRequest" }
+      responses:
+        "200":
+          description: Paired link compiled (and applied if dryRun=false)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceLinkResult" }
+        "400":
+          description: Validation or compilation failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceLinkResult" }
+  /api/v1/graph/cluster:
+    get:
+      summary: Cluster-scale topology graph (scope=cluster) combining local node, federation peers, live RTT/paths, and optional attached leaves
+      tags: [Graph]
+      parameters:
+        - { in: query, name: includeLeaves, schema: { type: boolean, default: false }, description: "Include locally attached online leaf sessions as cluster_leaf nodes with leaf_attach edges (seed and member(signal) only)" }
+      responses:
+        "200":
+          description: GraphDocument (scope=cluster)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphDocument" }
+  /api/v1/graph/instances/{path}:
+    get:
+      summary: Editable + runtime-enriched pipeline graph for one instance
+      tags: [Graph]
+      parameters: [{ in: path, name: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: GraphDocument
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphDocument" }
+    put:
+      summary: Compile an editable GraphDocument to native Xray YAML, validate via Xray infra/conf, persist via os.Root, and optionally hot-reload
+      tags: [Graph]
+      parameters:
+        - { in: path, name: path, required: true, schema: { type: string } }
+        - { in: query, name: reload, schema: { type: boolean } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GraphDocument" }
+      responses:
+        "200":
+          description: Graph compiled, saved, and applied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphApplyResponse" }
+        "400":
+          description: Graph validation failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/graph/compile:
+    post:
+      summary: Dry-run compile a single-instance GraphDocument into validated native Xray YAML
+      tags: [Graph]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GraphDocument" }
+      responses:
+        "200":
+          description: GraphCompileResult
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphCompileResult" }
+  /api/v1/graph/mesh/compile:
+    post:
+      summary: Compile a multi-node MeshGraphSpec (including 0x05 transit chains and 0x06 multi-outlet endpoints) into per-node validated native Xray configs
+      tags: [Graph]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeshGraphSpec" }
+      responses:
+        "200":
+          description: MeshCompileResult
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeshCompileResult" }
+  /api/v1/graph/layout:
+    get:
+      summary: Fetch persisted UI canvas node coordinates (.nexxara-layout.json), optionally scoped by ?scope=cluster|instances|instance:<path>
+      tags: [Graph]
+      parameters:
+        - { in: query, name: scope, schema: { type: string, example: "instances" } }
+      responses:
+        "200":
+          description: GraphLayout
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphLayout" }
+    put:
+      summary: Save UI canvas node coordinates strictly inside workspace os.Root (.nexxara-layout.json), optionally isolated by ?scope=
+      tags: [Graph]
+      parameters:
+        - { in: query, name: scope, schema: { type: string, example: "instances" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GraphLayout" }
+      responses:
+        "200":
+          description: Layout saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+
+  /api/v1/assets/certs:
+    get:
+      summary: List workspace-managed TLS certificate metadata under certs/ (os.Root sandboxed; never returns private keys)
+      tags: [Assets]
+      responses:
+        "200":
+          description: Array of CertAssetMeta
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CertAssetMeta" }
+    post:
+      summary: Validate (tls.X509KeyPair) and store a managed TLS cert/key pair strictly under certs/ inside os.Root (0644/0600)
+      tags: [Assets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CertUploadRequest" }
+      responses:
+        "200":
+          description: CertAssetMeta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CertAssetMeta" }
+        "400":
+          description: Invalid name, oversized PEM, or mismatched cert/key pair
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "403":
+          description: SYSTEM_CERT_PROTECTED — target name belongs to a protected system identity, API TLS, or CA certificate
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/assets/certs/{name}:
+    delete:
+      summary: Delete a managed TLS cert/key pair under certs/ (returns 403 SYSTEM_CERT_PROTECTED for system/CA certs even with ?force=true; returns 409 CERT_IN_USE if referenced by active services unless ?force=true)
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: force, schema: { type: boolean } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+        "403":
+          description: SYSTEM_CERT_PROTECTED — system identity, API TLS, or CA certificate cannot be deleted (even with ?force=true)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: Certificate not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "409":
+          description: CERT_IN_USE — certificate is still referenced by service configs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/assets/geo:
+    get:
+      summary: List workspace-managed Geo .dat assets under geodata/ (Layer 3 extension; available when proxy or xray is compiled, discoverable via geo-routing in GET /api/v1/info)
+      tags: [Assets]
+      responses:
+        "200":
+          description: Array of GeoAssetMeta
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/GeoAssetMeta" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/assets/geo/{name}:
+    put:
+      summary: Upload or atomically replace a Geo .dat asset (single-shot binary; supports Content-Encoding gzip/identity, X-Expected-SHA256, X-Geo-Source, X-Geo-Tags, and ?reload=true; Layer 3 proxy/xray extension)
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\.dat$" } }
+        - { in: query, name: reload, schema: { type: boolean } }
+        - { in: header, name: Content-Encoding, schema: { type: string, enum: [gzip, identity] } }
+        - { in: header, name: X-Expected-SHA256, schema: { type: string, pattern: "^[0-9a-fA-F]{64}$" } }
+        - { in: header, name: X-Geo-Source, schema: { type: string, maxLength: 256 } }
+        - { in: header, name: X-Geo-Tags, schema: { type: string, description: "Comma-separated custom tags (max 16 tags, 64 bytes each)" } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: GeoAssetMeta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeoAssetMeta" }
+        "400":
+          description: INVALID_GEO_NAME, INVALID_SHA256, INVALID_GEO_META, GEO_CHECKSUM_MISMATCH, GEO_INVALID_FORMAT, or READ_BODY_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "413":
+          description: GEO_TOO_LARGE (uncompressed payload exceeds 32 MiB)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "429":
+          description: GEO_UPLOAD_LIMIT_EXCEEDED (maximum concurrent uploads reached)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "500":
+          description: GEO_SAVE_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+    patch:
+      summary: Update optional provenance source and/or custom tags for an existing Geo .dat asset without re-uploading the binary (persisted in geodata/.meta.json bound to the asset SHA-256)
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\.dat$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GeoAssetMetaPatchRequest" }
+      responses:
+        "200":
+          description: Updated GeoAssetMeta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeoAssetMeta" }
+        "400":
+          description: INVALID_GEO_NAME, INVALID_JSON, INVALID_GEO_META, or GEO_INVALID_FORMAT
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: GEO_ASSET_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "500":
+          description: GEO_SAVE_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+    delete:
+      summary: Delete a managed Geo .dat asset under geodata/ (returns 409 GEO_ASSET_IN_USE with details.usedBy if referenced by enabled services unless ?force=true)
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: force, schema: { type: boolean } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeoDeleteResponse" }
+        "400":
+          description: INVALID_GEO_NAME or GEO_INVALID_FORMAT
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: GEO_ASSET_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "409":
+          description: GEO_ASSET_IN_USE (details.usedBy lists enabled referencing configs)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "500":
+          description: GEO_DELETE_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/assets/geo/{name}/codes:
+    get:
+      summary: Query category codes available inside a managed Geo .dat asset for routing autocomplete (no pagination offset; limit clamped to [1, 5000])
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: limit, schema: { type: integer, default: 200, minimum: 1, maximum: 5000 } }
+      responses:
+        "200":
+          description: GeoCodesResponse
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeoCodesResponse" }
+        "400":
+          description: INVALID_GEO_NAME or GEO_INVALID_FORMAT
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: GEO_ASSET_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/assets/geo/{name}/uploads:
+    post:
+      summary: Initialize a chunked Geo .dat upload session (1.5 MiB chunks compatible with /api/v1/cluster/nodes/{peerId}/proxy 4 MiB cap)
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GeoUploadInitRequest" }
+      responses:
+        "200":
+          description: GeoUploadInitResponse
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeoUploadInitResponse" }
+        "400":
+          description: INVALID_GEO_NAME, INVALID_JSON, INVALID_REQUEST, or INVALID_SHA256
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "413":
+          description: GEO_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "429":
+          description: GEO_UPLOAD_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "500":
+          description: GEO_UPLOAD_INIT_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/assets/geo/{name}/uploads/{uploadId}:
+    put:
+      summary: Upload a single <= 2 MiB chunk for an active Geo upload session (accepts contiguous 0-based or 1-based part indices)
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: path, name: uploadId, required: true, schema: { type: string } }
+        - { in: query, name: part, required: true, schema: { type: integer, minimum: 0, maximum: 1024 } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Chunk accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeoUploadPartResponse" }
+        "400":
+          description: INVALID_GEO_NAME, INVALID_PART, or READ_BODY_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: GEO_UPLOAD_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "413":
+          description: GEO_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "500":
+          description: GEO_UPLOAD_PART_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/assets/geo/{name}/uploads/{uploadId}/commit:
+    post:
+      summary: Assemble, optionally gunzip, SHA-256/protobuf verify, and atomically commit a chunked Geo upload
+      tags: [Assets]
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: path, name: uploadId, required: true, schema: { type: string } }
+        - { in: query, name: reload, schema: { type: boolean } }
+      responses:
+        "200":
+          description: GeoAssetMeta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeoAssetMeta" }
+        "400":
+          description: INVALID_GEO_NAME, INVALID_SHA256, GEO_CHECKSUM_MISMATCH, or GEO_INVALID_FORMAT (including missing/non-contiguous parts or byte-length mismatch)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: GEO_UPLOAD_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "405":
+          description: METHOD_NOT_ALLOWED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "409":
+          description: GEO_UPLOAD_COMMITTING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "413":
+          description: GEO_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "500":
+          description: GEO_COMMIT_FAILED or GEO_SAVE_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: WORKSPACE_UNAVAILABLE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/tools/keygen:
+    post:
+      summary: Generate standard cryptographic keys (REALITY X25519, WireGuard Curve25519, or self-signed ECDSA TLS cert) with Cache-Control no-store
+      tags: [Tools]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KeygenRequest" }
+      responses:
+        "200":
+          description: KeygenResult
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeygenResult" }
+        "400":
+          description: Invalid keygen parameters
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "403":
+          description: SYSTEM_CERT_PROTECTED — saveAs targets a protected system identity, API TLS, or CA certificate
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+
+  /api/v1/sessions:
+    get:
+      summary: Local-only bounded active & recent 5-tuple/stream session records (never telemetered off-node)
+      tags: [Monitoring]
+      parameters: [{ in: query, name: instanceId, schema: { type: string } }]
+      responses:
+        "200":
+          description: Array of LocalSessionRecord
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/LocalSessionRecord" }
+  /api/v1/events:
+    get:
+      summary: Real-time SSE subscription for metrics, instance lifecycle, cluster updates, and graph refreshes (not supported over synchronous cluster proxy)
+      tags: [Monitoring]
+      parameters:
+        - { in: query, name: topics, schema: { type: string, example: "metrics,instance,cluster,graph" } }
+        - { in: query, name: token, schema: { type: string } }
+      responses:
+        "200":
+          description: text/event-stream emitting JSON Event frames
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/Event" }
+
+  /api/v1/cluster/status:
+    get:
+      summary: Local cluster membership, driver, partition health, and active CRL version
+      tags: [Cluster]
+      responses:
+        "200":
+          description: ClusterStatusView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterStatusView" }
+  /api/v1/cluster/config:
+    get:
+      summary: Inspect immutable cluster boot settings and live mutable runtime settings (runtime/cluster.yaml)
+      tags: [Cluster]
+      responses:
+        "200":
+          description: ClusterConfigView (boot read-only + mutable runtime)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterConfigView" }
+    put:
+      summary: Replace and hot-apply mutable cluster runtime configuration (persisted atomically to runtime/cluster.yaml)
+      tags: [Cluster]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterRuntimeConfig" }
+      responses:
+        "200":
+          description: Updated ClusterConfigView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterConfigView" }
+    patch:
+      summary: Merge-patch and hot-apply mutable cluster runtime fields without restarting
+      tags: [Cluster]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterRuntimeConfig" }
+      responses:
+        "200":
+          description: Updated ClusterConfigView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterConfigView" }
+  /api/v1/cluster/config/reload:
+    post:
+      summary: Reload runtime/cluster.yaml from disk and hot-apply changes
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Reloaded ClusterConfigView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterConfigView" }
+  /api/v1/cluster/nat/probe:
+    post:
+      summary: Run an on-demand active UDP/QUIC and TCP NAT reflection probe against an online Signal peer to determine Cone vs Symmetric NAT and P2P readiness
+      tags: [Cluster]
+      responses:
+        "200":
+          description: ClusterNATProbeResult
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterNATProbeResult" }
+        "503":
+          description: No remote Signal peer available for external NAT probe
+  /api/v1/cluster/nodes:
+    get:
+      summary: List cluster nodes (including Permanent Seeds, Xray-less Seed/Signal/Relay nodes, and outbound_only members) from the CRDT route directory
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Array of ClusterNodeView
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ClusterNodeView" }
+  /api/v1/cluster/nodes/{peerId}:
+    get:
+      summary: Inspect one cluster node's route directory entry
+      tags: [Cluster]
+      parameters: [{ in: path, name: peerId, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: ClusterNodeView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterNodeView" }
+        "404":
+          description: Node not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/cluster/nodes/{peerId}/summary:
+    get:
+      summary: Tier-1 on-demand monitoring query over nxrpc mTLS (or ReverseRpc for outbound_only nodes), strictly enforcing target visibility policy (none|summary|instances)
+      tags: [Cluster]
+      parameters: [{ in: path, name: peerId, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: ClusterNodeSummary
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterNodeSummary" }
+        "403":
+          description: Target node visibility is set to none
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/cluster/nodes/{peerId}/proxy/{subpath}:
+    parameters:
+      - { in: path, name: peerId, required: true, schema: { type: string } }
+      - { in: path, name: subpath, required: true, schema: { type: string } }
+      - { in: header, name: X-Target-Authorization, required: false, schema: { type: string }, description: Target node credentials forwarded statelessly without entry node storage }
+      - { in: header, name: Content-Encoding, required: false, schema: { type: string }, description: Forwarded to target node (e.g. gzip for Geo asset uploads) }
+      - { in: header, name: X-Expected-SHA256, required: false, schema: { type: string }, description: Forwarded to target node for Geo asset SHA-256 verification }
+    get:
+      summary: Tier-2 Step-Up Auth or Tier-3 Admin CA cross-node GET proxy (non-streaming endpoints only; /events and /logs?follow=true return 501, while /logs and /instances/{path}/logs snapshots are supported)
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Proxied response from target node
+          content:
+            application/json: { schema: {} }
+            text/plain: { schema: { type: string } }
+        "401":
+          description: Step-Up target authentication required or invalid
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/APIError" } }
+        "501":
+          description: STREAMING_NOT_SUPPORTED — streaming endpoints (/events, /logs?follow=true) are not supported over synchronous cluster proxy
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/APIError" } }
+    post:
+      summary: Tier-2 Step-Up Auth or Tier-3 Admin CA cross-node POST proxy (POST .../proxy/auth/login exchanges target credentials for a server-enforced short-lived, idle-expiring, revocable nxs1.* Step-Up token without pre-existing X-Target-Authorization)
+      tags: [Cluster]
+      requestBody:
+        content:
+          application/json: { schema: {} }
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: Proxied response from target node
+          content:
+            application/json: { schema: {} }
+        "401":
+          description: Step-Up target authentication required or invalid
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/APIError" } }
+    put:
+      summary: Tier-2 Step-Up Auth or Tier-3 Admin CA cross-node PUT proxy (max 4 MiB request body; larger payloads return 413 PAYLOAD_TOO_LARGE)
+      tags: [Cluster]
+      requestBody:
+        content:
+          application/json: { schema: {} }
+          application/octet-stream: { schema: { type: string, format: binary } }
+          text/plain: { schema: { type: string } }
+      responses:
+        "200":
+          description: Proxied response from target node
+          content:
+            application/json: { schema: {} }
+        "401":
+          description: Step-Up target authentication required or invalid
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/APIError" } }
+        "413":
+          description: PAYLOAD_TOO_LARGE — request body exceeds 4 MiB cluster proxy limit
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/APIError" } }
+    patch:
+      summary: Tier-2 Step-Up Auth or Tier-3 Admin CA cross-node PATCH proxy (e.g. remote PATCH /cluster/config)
+      tags: [Cluster]
+      requestBody:
+        content:
+          application/json: { schema: {} }
+      responses:
+        "200":
+          description: Proxied response from target node
+          content:
+            application/json: { schema: {} }
+        "401":
+          description: Step-Up target authentication required or invalid
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/APIError" } }
+    delete:
+      summary: Tier-2 Step-Up Auth or Tier-3 Admin CA cross-node DELETE proxy
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Proxied response from target node
+          content:
+            application/json: { schema: {} }
+        "401":
+          description: Step-Up target authentication required or invalid
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/APIError" } }
+  /api/v1/cluster/selectors:
+    get:
+      summary: List all registered pluggable cluster route selection algorithms (built-in and custom)
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Registered selector names
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterSelectorsResponse" }
+  /api/v1/cluster/grant:
+    get:
+      summary: Inspect the active short-lived seed-signed capability grant held by a leaf peer
+      tags: [Cluster]
+      responses:
+        "200":
+          description: ClusterCapabilityGrant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterCapabilityGrant" }
+        "404":
+          description: No active capability grant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/cluster/policy:
+    get:
+      summary: Read the active cluster ACL policy bundle (seed and member only; denied on untrusted leaf peers)
+      tags: [Cluster]
+      responses:
+        "200":
+          description: ClusterPolicyView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterPolicyView" }
+        "403":
+          description: Untrusted leaf peers cannot read global ACL policies
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+    put:
+      summary: Update cluster ACL policy rules on a seed peer (increments policyVersion and re-signs bundle)
+      tags: [Cluster]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                acls:
+                  type: array
+                  items: { $ref: "#/components/schemas/ClusterACLRule" }
+      responses:
+        "200":
+          description: Policy updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+        "403":
+          description: Only seed peers may author ACL policies
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/cluster/leaves:
+    get:
+      summary: List untrusted leaf peers currently attached to this seed or member(signal) landing point
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Array of ClusterLeafSessionView
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ClusterLeafSessionView" }
+        "403":
+          description: Only seed or member(signal) peers manage leaf sessions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/cluster/leaves/{peerId}:
+    delete:
+      summary: Pure disconnect primitive for an attached leaf peer (closes ReverseRpc, evicts temporary exports, and invokes kernel.KickPeer to tear down active cluster sessions). Reconnect blocking is governed by the Admission extension (/api/v1/admission/*) or offline CA SignedCRL.
+      tags: [Cluster]
+      parameters:
+        - { in: path, name: peerId, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Leaf disconnected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  peerId: { type: string }
+                  disconnected: { type: boolean }
+        "403":
+          description: Only seed or member(signal) peers may kick leaf sessions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "404":
+          description: Leaf peer not currently attached
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/admission/policy:
+    get:
+      summary: Read active peer admission policy (denylist/allowlist mode, tier scope, blacklist, whitelist)
+      tags: [Admission]
+      responses:
+        "200":
+          description: AdmissionPolicyView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdmissionPolicyView" }
+    put:
+      summary: Update peer admission mode (denylist | allowlist) and optional scopeTiers
+      tags: [Admission]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode: { type: string, enum: [denylist, allowlist] }
+                scopeTiers: { type: array, items: { type: string, enum: [seed, member, leaf] } }
+      responses:
+        "200":
+          description: Updated AdmissionPolicyView
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdmissionPolicyView" }
+  /api/v1/admission/blacklist:
+    get:
+      summary: List active blacklisted peers
+      tags: [Admission]
+      responses:
+        "200":
+          description: Array of AdmissionEntry
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdmissionEntry" }
+    post:
+      summary: Add or update a blacklisted peer (optional ttlSeconds) and immediately kick active sessions across Cluster control/signal/relay/data planes
+      tags: [Admission]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [peerId]
+              properties:
+                peerId: { type: string }
+                reason: { type: string }
+                ttlSeconds: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Blacklist entry saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  entry: { $ref: "#/components/schemas/AdmissionEntry" }
+                  kicked: { type: boolean }
+  /api/v1/admission/blacklist/{peerId}:
+    delete:
+      summary: Remove a peer from the admission blacklist
+      tags: [Admission]
+      parameters:
+        - { in: path, name: peerId, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Blacklist entry removed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+        "404":
+          description: Peer not found in blacklist
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/admission/whitelist:
+    get:
+      summary: List active whitelisted peers
+      tags: [Admission]
+      responses:
+        "200":
+          description: Array of AdmissionEntry
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdmissionEntry" }
+    post:
+      summary: Add or update a whitelisted peer (optional ttlSeconds)
+      tags: [Admission]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [peerId]
+              properties:
+                peerId: { type: string }
+                reason: { type: string }
+                ttlSeconds: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Whitelist entry saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  entry: { $ref: "#/components/schemas/AdmissionEntry" }
+  /api/v1/admission/whitelist/{peerId}:
+    delete:
+      summary: Remove a peer from the admission whitelist (immediately kicks active sessions when in allowlist mode)
+      tags: [Admission]
+      parameters:
+        - { in: path, name: peerId, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Whitelist entry removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  peerId: { type: string }
+                  removed: { type: boolean }
+                  kicked: { type: boolean }
+        "404":
+          description: Peer not found in whitelist
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/cluster/resolve:
+    get:
+      summary: Resolve a logical target (egress:<name|*>, service:<name>, hop:<spec>, signal:<spec>, relay:<spec>, tag:<tag>, peer:<id>, or inline selector query e.g. egress:*?selector=weighted&prefer_tag=hk) to a healthy online peer
+      tags: [Cluster]
+      parameters:
+        - { in: query, name: target, required: true, schema: { type: string } }
+        - { in: query, name: selector, schema: { type: string, example: "weighted?rtt_weight=0.7&prefer_p2p=true&prefer_tag=hk&max_rtt_ms=150" }, description: "Pluggable selector name with optional query parameters (lowest_rtt | weighted | tag_affinity | round_robin | random | failover | custom)" }
+        - { in: query, name: detail, schema: { type: boolean, default: false }, description: "When true, returns ClusterResolveDetail (selected, matchedExport, inferredMode, candidates[]) instead of raw ClusterRouteRecord" }
+      responses:
+        "200":
+          description: ClusterRouteRecord (default) or ClusterResolveDetail (when detail=true)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/ClusterRouteRecord" }
+                  - { $ref: "#/components/schemas/ClusterResolveDetail" }
+        "404":
+          description: No healthy target matched
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  /api/v1/cluster/invites:
+    post:
+      summary: Mint a short-lived CA-fingerprint-pinned Join Token (nxj1...) on a Seed peer
+      tags: [Cluster]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterInviteRequest" }
+      responses:
+        "200":
+          description: Newly minted Join Token invitation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterInviteView" }
+        "403":
+          description: Online enrollment not enabled on this peer (requires seed tier with caKeyPath)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+    get:
+      summary: List active Join Token invitations on this Seed peer (raw token secret omitted)
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Active invitations
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ClusterInviteView" }
+  /api/v1/cluster/invites/{tokenId}:
+    delete:
+      summary: Immediately revoke an active Join Token by ID
+      tags: [Cluster]
+      parameters:
+        - in: path
+          name: tokenId
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Revocation result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+  /api/v1/cluster/leave:
+    post:
+      summary: Broadcast a signed graceful-leave tombstone and exit the federation cleanly
+      tags: [Cluster]
+      responses:
+        "200":
+          description: Leave broadcasted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+
+  /metrics:
+    get:
+      summary: Prometheus 0.0.4 exposition endpoint (authenticated by default unless api.metricsPublic=true)
+      description: Exports Go runtime, OS process (process_resident_memory_bytes, process_cpu_seconds_total, process_open_fds, process_max_fds, go_cpu_cores), manager traffic/instance, and extension metrics.
+      tags: [Monitoring]
+      responses:
+        "200":
+          description: Prometheus metrics text
+          content:
+            text/plain:
+              schema: { type: string }

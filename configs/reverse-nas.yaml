@@ -1,0 +1,36 @@
+_nexxara: service
+enable: true
+instanceId: reverse-nas
+engine: xray
+inbounds:
+  - tag: vless-in
+    protocol: vless
+    settings:
+      clients:
+        - id: "11111111-2222-3333-4444-555555555555"
+      decryption: none
+    streamSettings:
+      network: nexxara
+      nexxaraSettings:
+        backend: cluster
+        endpoint: "service:nas"
+outbounds:
+  - tag: direct
+    protocol: freedom
+  - tag: block
+    protocol: blackhole
+routing:
+  domainStrategy: AsIs
+  rules:
+    - type: field
+      inboundTag: [vless-in]
+      ip: ["192.168.1.10/32"]
+      port: "80,443"
+      outboundTag: direct
+    - type: field
+      inboundTag: [vless-in]
+      network: "tcp,udp"
+      outboundTag: block
+xray:
+  log:
+    loglevel: warning

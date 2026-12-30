@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+          cache: true
+
+      - name: Quality Gate & Static Analysis
+        run: |
+          make check-quality
+          make vet
+
+      - name: Unit & Core Regression Suite (-race)
+        run: make test
+
+      - name: Full-Stack E2E Scenario Matrix (-race)
+        run: make test-matrix
+
+      - name: Build All Binary Profiles
+        run: make build-all

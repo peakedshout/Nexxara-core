@@ -1,0 +1,38 @@
+_nexxara: service
+enable: true
+instanceId: reverse-ingress
+engine: xray
+inbounds:
+  - tag: public-entry
+    protocol: dokodemo-door
+    listen: 127.0.0.1
+    port: 8080
+    settings:
+      address: 192.168.1.10
+      port: 80
+      network: tcp
+outbounds:
+  - tag: to-nas
+    protocol: vless
+    settings:
+      vnext:
+        - address: nas.cluster.local
+          port: 443
+          users:
+            - id: "11111111-2222-3333-4444-555555555555"
+              encryption: none
+    streamSettings:
+      network: nexxara
+      nexxaraSettings:
+        backend: cluster
+        target: "service:nas"
+        mode: hybrid
+routing:
+  domainStrategy: AsIs
+  rules:
+    - type: field
+      inboundTag: [public-entry]
+      outboundTag: to-nas
+xray:
+  log:
+    loglevel: warning

@@ -1,0 +1,4 @@
+_nexxara: service
+enable: true
+instanceId: single-native-edge
+xrayFile: ./xray-edge.json

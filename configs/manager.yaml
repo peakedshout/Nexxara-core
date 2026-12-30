@@ -1,0 +1,31 @@
+_nexxara: manager
+localDir: ./workspace
+# Internal Manager <-> Servant nxrpc bind address (only used when linkMode: 1)
+addr: 127.0.0.1:0
+key: 0123456789abcdef0123456789abcdef
+timeout: 3000
+# linkMode: 0 = builtin (in-process embedded Xray instances)
+# linkMode: 1 = process (isolated `nexxara __servant` child processes)
+linkMode: 0
+
+# Single authoritative node identity & Cluster CA/CRL trust store
+identity:
+  keyPath: ./node.key
+  certPath: ./node.crt
+  caCertPath: ./ca.crt
+  crlPath: ./ca.crl.json
+
+# REST/SSE (/api/v1/*) listener, TLS, authentication, and CORS for Web/Desktop UI integration
+api:
+  listenAddr: 127.0.0.1:5202
+  # tls: false
+  # certFile: ./certs/api.crt
+  # keyFile: ./certs/api.key
+  # bearerToken: "replace-with-strong-token"
+  corsOrigins:
+    - http://localhost:3000
+    - http://127.0.0.1:3000
+
+logger:
+  logLevel: INFO
+  needColor: true

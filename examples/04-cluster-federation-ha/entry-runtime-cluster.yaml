@@ -1,0 +1,19 @@
+# Mutable runtime cluster config for Entry Member node (place at <localDir>/runtime/cluster.yaml)
+# Hot-editable live via GET/PUT/PATCH /api/v1/cluster/config or `nexxara cluster config` without restarting.
+tags: ["entry", "hk"]
+reachability: outbound_only
+visibility: summary
+stepUpTtlMinutes: 60
+stepUpIdleMinutes: 15
+seeds:
+  - name: seed-1
+    addrs:
+      - tcp://seed1.example.com:5203
+      - udp://seed1.example.com:5203
+  - name: seed-2
+    addrs:
+      - tcp://seed2.example.com:5203
+exports:
+  - kind: service
+    name: edge-ingress
+    protocol: tcp
